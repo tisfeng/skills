@@ -49,7 +49,8 @@ PR 正文只使用 Skill 自带的 [固定模板](assets/pull_request_template.m
    短录屏或两者，优先复用本次验证中已有且经脱敏检查的材料，起草 Context、Changes 和 Verification。
    运行 helper `plan` 并展示语言来源和完整预览。
    默认模式继续；用户要求确认或暂缓时先停止。
-7. 使用相同内容运行 helper `apply`；`draft` 追加 `--draft`。helper 重新发现并校验本地/远程状态，
+7. 使用相同内容运行 helper `apply`，并传入预览回执中的 `--expected-head-sha` 与 `--expected-plan-sha256`
+   绑定待发布内容；`draft` 追加 `--draft`。helper 重新发现并校验本地/远程状态，
    精确 push，创建或复用 PR，然后读回验证身份、head SHA、title、body 和 Draft 状态。
    需要补传时保留原始 apply JSON 回执和已验证正文的参数。
    已有本次交付的已验证 PR 且正在恢复附件时，按下一步读回该 PR 并继续。

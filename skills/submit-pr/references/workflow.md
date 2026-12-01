@@ -89,10 +89,10 @@ PR 标题须为英文 Angular-style `type(scope): subject`（不随正文或对�
 
 ## GitHub 写入
 
-push 始终使用冻结 SHA、唯一验证过的 push URL 和精确 refspec（多 push URL 时在写入前停止）：
+push 始终使用冻结 SHA、唯一验证过的 push URL、精确 refspec 并禁用标签跟随（`--no-follow-tags`；多 push URL 时在写入前停止）：
 
 ```bash
-git push <validated-push-url> <planned-head-sha>:refs/heads/<head-branch>
+git push --no-follow-tags <validated-push-url> <planned-head-sha>:refs/heads/<head-branch>
 ```
 
 创建 PR 显式传入全部参数（同仓库 `--head <head-branch>`，fork `--head <owner>:<head-branch>`，`draft` 追加 `--draft`，临时正文文件不在目标仓库内并在返回后清理），禁止依赖 `gh` 隐式推断：
@@ -118,6 +118,6 @@ helper 向 stdout 输出 JSON。`apply` 结果包含：
 - 兼容字段：`non_screenshot_sha256`、`needs_screenshots` 分别沿用 `non_media_sha256`、`needs_media`；传入 `--screenshot-file` 时保留 `uploaded_screenshots` 与 `missing_screenshots`
 - `timings_ms`（各阶段诊断耗时）与 `needs_media`（UI 修改无附件、指定附件未交付或显式传补传标记时为 `true`）
 
-常规 `plan` 包含 `current_branch`（detached 为 `null`）与 `planned_branch_action`（`would-create`/`would-update`/`would-reuse`/`current`）。`plan --apply-receipt <file>` 基于成功 apply 回执渲染后续正文（旧回执 `non_screenshot_sha256` 仍可用），其 `needs_media` 仅表示本次传入参数是否渲染提示，交付是否齐全仍以原始回执 `missing_media` 和实际补传结果为准；追加 `--verify-pr <number>` 时只读核对并返回 `pr_verification`，两种用法均不重新发现拓扑或检查 checkout/cached base。
+常规 `plan` 包含 `current_branch`（detached 为 `null`）、`plan_sha256`（绑定仓库、base/head、SHA、Draft、Issue 策略、标题与正文）与 `planned_branch_action`（`would-create`/`would-update`/`would-reuse`/`current`）；`apply` 支持传入 `--expected-head-sha` 与 `--expected-plan-sha256` 防止预览后漂移。`plan --apply-receipt <file>` 基于成功 apply 回执渲染后续正文（旧回执 `non_screenshot_sha256` 仍可用），其 `needs_media` 仅表示本次传入参数是否渲染提示，交付是否齐全仍以原始回执 `missing_media` 和实际补传结果为准；追加 `--verify-pr <number>` 时只读核对并返回 `pr_verification`，两种用法均不重新发现拓扑或检查 checkout/cached base。
 
 调用 Agent 应直接用成功 JSON 生成最终回执，仅在 helper 成功且 `pr_verification.status == "passed"` 时才可声称对应版本 PR 正文验证通过。

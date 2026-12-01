@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import functools
 import hashlib
 import importlib.util
 import json
@@ -19,6 +20,7 @@ class InspectionError(RuntimeError):
     """The requested Git facts could not be collected safely."""
 
 
+@functools.lru_cache(maxsize=1)
 def branch_policy():
     """Load the installed git-commit naming dependency, never a host checkout."""
 
@@ -400,6 +402,9 @@ def range_facts(repository: Path, source_head: str, target_head: str) -> dict[st
 
     revision_range = f"{target_head}..{source_head}"
     commits = text(repository, "rev-list", "--reverse", revision_range, "--").splitlines()
+    merge_commits = text(
+        repository, "rev-list", "--merges", "--reverse", revision_range, "--"
+    ).splitlines()
     paths = sorted(
         set(
             filter(
@@ -428,7 +433,12 @@ def range_facts(repository: Path, source_head: str, target_head: str) -> dict[st
         source_head,
         allowed=(0, 1),
     ).splitlines()
-    return {"commits": commits, "paths": paths, "merge_bases": merge_bases}
+    return {
+        "commits": commits,
+        "merge_commits": merge_commits,
+        "paths": paths,
+        "merge_bases": merge_bases,
+    }
 
 
 def collect(

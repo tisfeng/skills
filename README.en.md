@@ -16,7 +16,7 @@ This repository is part of the agent development workflow for [Easydict](https:/
 | [`code-maintenance`](skills/code-maintenance/SKILL.md) | Maintain code and docs: simplify and refactor code, organize responsibilities, retire dead code, format Markdown, and check doc consistency | None |
 | [`git-commit`](skills/git-commit/SKILL.md) | Draft, create, or report validated Angular-style local commits | None |
 | [`review`](skills/review/SKILL.md) | Read-only review of local changes, commits, ranges, or modules for evidence-backed defects | None |
-| [`review-pr`](skills/review-pr/SKILL.md) | Review exact GitHub PR diffs, linked issues, CI, and review threads | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) (naming) |
+| [`review-pr`](skills/review-pr/SKILL.md) | Review exact GitHub PR diffs, linked issues, CI, and review threads (explicit runs prepare locally and reply/resolve fixed threads by default) | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) (naming) |
 | [`submit-pr`](skills/submit-pr/SKILL.md) | Preflight, push, and create or reuse a GitHub PR from committed changes | [`git-commit`](skills/git-commit/SKILL.md) (naming and commits) |
 | [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | Commit worktree changes, rebase onto the target branch, and merge locally | [`git-commit`](skills/git-commit/SKILL.md) |
 

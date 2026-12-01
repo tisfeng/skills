@@ -158,14 +158,23 @@ find_matching_remote() {
   return 1
 }
 
+require_clean_checkout_at() {
+  local checkout_dir=$1
+  local dirty_message=$2
+  local status_output
+
+  status_output=$(git -C "$checkout_dir" status --porcelain=v1 --untracked-files=all) || \
+    fail "Failed to inspect git status in '${checkout_dir}'."
+  [[ -z $status_output ]] || fail "$dirty_message"
+}
+
 require_clean_worktree() {
   local action=$1
   local current_branch
 
   current_branch=$(git branch --show-current || true)
-  if [[ -n $(git status --porcelain=v1) ]]; then
-    fail "Worktree has uncommitted changes on branch '${current_branch:-detached HEAD}'. Clean it before ${action}."
-  fi
+  require_clean_checkout_at "." \
+    "Worktree has uncommitted changes on branch '${current_branch:-detached HEAD}'. Clean it before ${action}."
 }
 
 branch_checked_out_elsewhere() {
@@ -365,7 +374,7 @@ capture_source_checkout() {
   source_path=$(git rev-parse --show-toplevel)
   source_branch=$(git branch --show-current || true)
   source_head=$(git rev-parse HEAD)
-  source_status=$(git status --porcelain=v1)
+  source_status=$(git status --porcelain=v1 --untracked-files=all)
 }
 
 # Fail if worktree preparation changed the checkout that invoked the helper.
@@ -373,7 +382,7 @@ verify_source_checkout() {
   local actual_branch actual_head actual_status
   actual_branch=$(git -C "$source_path" branch --show-current || true)
   actual_head=$(git -C "$source_path" rev-parse HEAD)
-  actual_status=$(git -C "$source_path" status --porcelain=v1)
+  actual_status=$(git -C "$source_path" status --porcelain=v1 --untracked-files=all)
 
   [[ $actual_branch == "$source_branch" ]] || \
     fail "Source checkout branch changed during worktree preparation."
@@ -410,7 +419,7 @@ find_branch_worktree() {
   local branch=$1
   local branch_ref="refs/heads/${branch}"
   local current_path="" line
-  while IFS= read -r line; do
+  while IFS= read -r -d '' line; do
     case "$line" in
       "worktree "*)
         current_path=${line#worktree }
@@ -420,7 +429,7 @@ find_branch_worktree() {
         return 0
         ;;
     esac
-  done < <(git worktree list --porcelain)
+  done < <(git worktree list --porcelain -z)
 
   return 1
 }
@@ -436,8 +445,8 @@ select_existing_pr_worktree() {
   [[ -d $existing_path ]] || fail "PR checkout '${existing_path}' is unavailable."
   [[ $(git -C "$existing_path" branch --show-current) == "$head_branch" ]] || \
     fail "PR checkout '${existing_path}' no longer owns '${head_branch}'."
-  [[ -z $(git -C "$existing_path" status --porcelain=v1) ]] || \
-    fail "PR checkout '${existing_path}' has uncommitted changes; preserve it and resolve before preparation."
+  require_clean_checkout_at "$existing_path" \
+    "PR checkout '${existing_path}' has uncommitted changes; preserve it and resolve before preparation."
   capture_source_checkout
   cd -- "$existing_path"
   reused_worktree=true
@@ -461,8 +470,8 @@ reuse_existing_worktree() {
     fail "Review branch '${review_branch}' is checked out at '${existing_path}', not '${worktree_path}'."
   [[ -d $existing_path ]] || \
     fail "Registered review worktree '${existing_path}' is unavailable."
-  [[ -z $(git -C "$existing_path" status --porcelain=v1) ]] || \
-    fail "Review worktree '${existing_path}' has uncommitted changes."
+  require_clean_checkout_at "$existing_path" \
+    "Review worktree '${existing_path}' has uncommitted changes."
 
   actual_head=$(git -C "$existing_path" rev-parse HEAD)
   if [[ $mode == "prepare" ]]; then
@@ -508,12 +517,12 @@ prepare_pr_branch() {
 
   current_branch=$(git branch --show-current || true)
 
-  if [[ -n $(git status --porcelain=v1) ]]; then
-    if [[ $current_branch == "$head_branch" ]]; then
-      fail "Worktree has uncommitted changes on PR branch '${head_branch}'. Clean it before preparing or reviewing the PR."
-    fi
-
-    fail "Worktree has uncommitted changes on branch '${current_branch:-detached HEAD}'. Commit, stash, or clean them before switching to PR branch '${head_branch}'."
+  if [[ $current_branch == "$head_branch" ]]; then
+    require_clean_checkout_at "." \
+      "Worktree has uncommitted changes on PR branch '${head_branch}'. Clean it before preparing or reviewing the PR."
+  else
+    require_clean_checkout_at "." \
+      "Worktree has uncommitted changes on branch '${current_branch:-detached HEAD}'. Commit, stash, or clean them before switching to PR branch '${head_branch}'."
   fi
 
   if [[ -n $reuse_branch ]]; then
@@ -657,6 +666,46 @@ prepare_pr_branch() {
   printf 'Head SHA: %s\n' "$head_oid"
 }
 
+handle_merge_failure() {
+  local checkout_dir=$1
+  local branch=$2
+  local is_worktree=$3
+  local unmerged=""
+
+  unmerged=$(git -C "$checkout_dir" diff --name-only --diff-filter=U 2>/dev/null || true)
+  if [[ -n $unmerged ]]; then
+    printf '\nMerge stopped with conflicts for PR #%s: %s\n' "$pr_number" "$pr_url" >&2
+    if [[ $is_worktree == true ]]; then
+      printf 'Worktree: %s\nReview branch: %s\nBase: %s\n' \
+        "$checkout_dir" "$branch" "$base_upstream" >&2
+      printf '\nInspect conflicts:\n' >&2
+      printf '  git -C %q status --short\n' "$checkout_dir" >&2
+      printf '  git -C %q diff --name-only --diff-filter=U\n' "$checkout_dir" >&2
+      printf '  git -C %q diff --cc\n' "$checkout_dir" >&2
+      printf '\nAfter semantic conflict resolution:\n' >&2
+      printf '  git -C %q add <resolved-files>\n' "$checkout_dir" >&2
+      printf '  git -C %q commit --no-edit\n' "$checkout_dir" >&2
+      printf '\nIf conflicts cannot be resolved safely:\n' >&2
+      printf '  git -C %q merge --abort\n' "$checkout_dir" >&2
+    else
+      printf 'Review branch: %s\n' "$branch" >&2
+      printf 'Base: %s\n' "$base_upstream" >&2
+      printf '\nInspect conflicts:\n' >&2
+      printf '  git status --short\n' >&2
+      printf '  git diff --name-only --diff-filter=U\n' >&2
+      printf '  git diff --cc\n' >&2
+      printf '\nAfter semantic conflict resolution:\n' >&2
+      printf '  git add <resolved-files>\n' >&2
+      printf '  git commit --no-edit\n' >&2
+      printf '\nIf conflicts cannot be resolved safely:\n' >&2
+      printf '  git merge --abort\n' >&2
+    fi
+    exit 2
+  fi
+
+  fail "git merge failed without unmerged conflict paths on '${branch}' (check signing, hooks, or Git diagnostics above)."
+}
+
 merge_latest_base_into_current_branch() {
   local selected_branch=$1
   local expected_upstream=$2
@@ -694,19 +743,7 @@ merge_latest_base_into_current_branch() {
     printf 'Head SHA: %s\n' "$head_oid"
     printf 'Push: not performed\n'
   else
-    printf '\nMerge stopped with conflicts for PR #%s: %s\n' "$pr_number" "$pr_url" >&2
-    printf 'Review branch: %s\n' "$selected_branch" >&2
-    printf 'Base: %s\n' "$base_upstream" >&2
-    printf '\nInspect conflicts:\n' >&2
-    printf '  git status --short\n' >&2
-    printf '  git diff --name-only --diff-filter=U\n' >&2
-    printf '  git diff --cc\n' >&2
-    printf '\nAfter semantic conflict resolution:\n' >&2
-    printf '  git add <resolved-files>\n' >&2
-    printf '  git commit --no-edit\n' >&2
-    printf '\nIf conflicts cannot be resolved safely:\n' >&2
-    printf '  git merge --abort\n' >&2
-    exit 2
+    handle_merge_failure "." "$selected_branch" false
   fi
 }
 
@@ -803,21 +840,7 @@ prepare_review_worktree() {
     phase=merge
     if ! git -C "$worktree_path" merge --no-edit "$base_oid"; then
       verify_source_checkout
-      printf '\nMerge stopped with conflicts for PR #%s: %s\n' \
-        "$pr_number" "$pr_url" >&2
-      printf 'Worktree: %s\nReview branch: %s\nBase: %s\n' \
-        "$worktree_path" "$review_branch" "$base_upstream" >&2
-      printf '\nInspect conflicts:\n' >&2
-      printf '  git -C %q status --short\n' "$worktree_path" >&2
-      printf '  git -C %q diff --name-only --diff-filter=U\n' \
-        "$worktree_path" >&2
-      printf '  git -C %q diff --cc\n' "$worktree_path" >&2
-      printf '\nAfter semantic conflict resolution:\n' >&2
-      printf '  git -C %q add <resolved-files>\n' "$worktree_path" >&2
-      printf '  git -C %q commit --no-edit\n' "$worktree_path" >&2
-      printf '\nIf conflicts cannot be resolved safely:\n' >&2
-      printf '  git -C %q merge --abort\n' "$worktree_path" >&2
-      exit 2
+      handle_merge_failure "$worktree_path" "$review_branch" true
     fi
   fi
 
@@ -843,7 +866,7 @@ finalize_preparation() {
   receipt_branch=$(git -C "$receipt_path" branch --show-current)
   receipt_head=$(git -C "$receipt_path" rev-parse HEAD)
   receipt_upstream=$(git -C "$receipt_path" for-each-ref --format='%(upstream:short)' "refs/heads/${receipt_branch}")
-  [[ -z $(git -C "$receipt_path" status --porcelain=v1) ]] || fail "Prepared checkout is no longer clean."
+  require_clean_checkout_at "$receipt_path" "Prepared checkout is no longer clean."
   if [[ $mode == prepare ]]; then
     if [[ $review_mode == git_objects ]]; then
       [[ $preserve_pr_branch == true && $receipt_branch == "$head_branch" && \

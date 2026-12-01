@@ -214,7 +214,10 @@ def git_result(repo_root: Path, *arguments: str) -> subprocess.CompletedProcess[
 
 
 def git_status_output(repo_root: Path) -> str:
-    return run_command(["git", "status", "--porcelain=v1"], cwd=repo_root).stdout.rstrip("\n")
+    return run_command(
+        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+        cwd=repo_root,
+    ).stdout.rstrip("\n")
 
 
 def is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
@@ -395,10 +398,16 @@ def resolve_repository_context(args: argparse.Namespace, repo_root: Path) -> Rep
     if args.head_remote:
         head_candidates = [args.head_remote]
     else:
-        head_candidates = [
-            r for r in (push_remote, remote_default)
-            if r in push_remotes and infos[push_remotes[r]].root.casefold() == base_repository.casefold()
-        ]
+        head_candidates = []
+        for candidate in (push_remote, remote_default):
+            if (
+                candidate
+                and candidate in push_remotes
+                and infos[push_remotes[candidate]].root.casefold()
+                == base_repository.casefold()
+            ):
+                head_candidates = [candidate]
+                break
         if not head_candidates:
             head_candidates = [
                 r for r, repo in push_remotes.items()
@@ -780,6 +789,28 @@ def resolve_head_branch(
     return selected, local_branch_action(repo_root, current, selected, head_sha)
 
 
+def plan_fingerprint(plan: dict[str, Any]) -> str:
+    payload = {
+        "repository": plan["repository"],
+        "base": plan["base"],
+        "head_repository": plan["head_repository"],
+        "head_branch": plan["head_branch"],
+        "head_sha": plan["head_sha"],
+        "is_cross_repository": plan["is_cross_repository"],
+        "draft": plan["draft"],
+        "issue_policy": plan["issue_policy"],
+        "title": plan["title"],
+        "body": plan["body"],
+    }
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def build_plan(
     args: argparse.Namespace,
     repo_root: Path,
@@ -833,6 +864,7 @@ def build_plan(
     }
     if content.media_files:
         plan["pending_media"] = [{"kind": item.kind, "label": item.label} for item in content.media_files]
+    plan["plan_sha256"] = plan_fingerprint(plan)
     return plan, body
 
 
@@ -917,13 +949,28 @@ def list_open_prs(
     payload = run_json(
         [
             "gh", "pr", "list", "--repo", repository, "--state", "open",
-            "--base", base, "--head", head_query, "--json", PR_JSON_FIELDS,
+            "--base", base, "--head", head_query, "--limit", "1000", "--json", PR_JSON_FIELDS,
         ],
         cwd=repo_root,
     )
     if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
         raise SubmitPRError("gh pr list returned an unexpected payload")
-    return payload
+    matched: list[dict[str, Any]] = []
+    expected_head_repo = head_repository.casefold() if head_repository is not None else None
+    for item in payload:
+        if item.get("headRefName") != head_query:
+            continue
+        if bool(item.get("isCrossRepository")) != is_cross_repository:
+            continue
+        owner_info = item.get("headRepositoryOwner")
+        repo_info = item.get("headRepository")
+        owner_login = owner_info.get("login") if isinstance(owner_info, dict) else None
+        repo_name = repo_info.get("name") if isinstance(repo_info, dict) else None
+        if expected_head_repo is not None and owner_login and repo_name:
+            if f"{owner_login}/{repo_name}".casefold() != expected_head_repo:
+                continue
+        matched.append(item)
+    return matched
 
 
 def fetch_commit_object(repo_root: Path, remote: str, commit_sha: str, *, push_url: str | None = None) -> None:
@@ -951,7 +998,7 @@ def push_head_branch(
         action = "updated"
     else:
         action = "created"
-    run_command(["git", "push", push_url, f"{head_sha}:refs/heads/{remote_branch}"], cwd=repo_root)
+    run_command(["git", "push", "--no-follow-tags", push_url, f"{head_sha}:refs/heads/{remote_branch}"], cwd=repo_root)
     pushed_sha = remote_branch_sha(repo_root, remote, remote_branch, push_url=push_url)
     if pushed_sha != head_sha:
         raise SubmitPRError(f"remote branch verification failed: expected {head_sha}, got {pushed_sha}")
@@ -1320,6 +1367,18 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
             content=content,
             validated_branches=validated_branches,
         )
+        if args.expected_head_sha and plan["head_sha"] != args.expected_head_sha:
+            raise SubmitPRError(
+                "HEAD changed after preview: "
+                f"expected {args.expected_head_sha}, got {plan['head_sha']}; "
+                "re-run plan before apply"
+            )
+        if args.expected_plan_sha256 and plan["plan_sha256"] != args.expected_plan_sha256:
+            raise SubmitPRError(
+                "PR plan changed after preview: "
+                f"expected {args.expected_plan_sha256}, got {plan['plan_sha256']}; "
+                "re-run plan before apply"
+            )
     with measure_phase(timings_ms, "existing_pr_lookup"):
         open_prs = list_open_prs(
             repo_root, plan["repository"], plan["base"], plan["head_query"],
@@ -1463,6 +1522,9 @@ def build_parser() -> argparse.ArgumentParser:
         if command == "plan":
             subparser.add_argument("--verify-pr", type=int, metavar="NUMBER")
             subparser.add_argument("--apply-receipt", metavar="PATH")
+        else:
+            subparser.add_argument("--expected-head-sha", metavar="SHA")
+            subparser.add_argument("--expected-plan-sha256", metavar="SHA256")
         subparser.add_argument("--draft", action="store_true")
     return parser
 

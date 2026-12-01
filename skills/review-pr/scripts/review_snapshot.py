@@ -259,6 +259,8 @@ def collect_snapshot(repo: str, number: int, *, issue_refs=(), discussion_refs=(
         raise SnapshotError("PR number changed during snapshot collection")
     if pr.get("headRefOid") != threads.get("headRefOid"):
         raise SnapshotError("PR head changed during snapshot collection; collect again")
+    if pr.get("state") and threads.get("state") and pr.get("state") != threads.get("state"):
+        raise SnapshotError("PR state changed during snapshot collection; collect again")
     if pr.get("headRefOid") != checks.get("headRefOid"):
         raise SnapshotError("checks do not match the collected PR head; collect again")
     if not matches_pr_url(threads.get("url"), repo, number):

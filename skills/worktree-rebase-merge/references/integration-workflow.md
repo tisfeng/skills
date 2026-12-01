@@ -61,9 +61,9 @@ fetch、pull 或 push。
 - 路径限制需检查范围内每个提交曾触及的路径，包括后来撤销的变更。
 - 用户明确调用本 Skill 且未限定提交时，`<target>..<source>` 的全部源提交都是集成范围。
   用户限定的提交范围与实际不一致时停止，不用 reset、交互式 rebase 或 cherry-pick 静默改写。
-- 从源 worktree 运行 `git rebase <target>`。冲突时只处理位于允许路径且不需要产品判断的
+- 从源 worktree 运行 `git -c rebase.updateRefs=false rebase <frozen-target-oid>`，避免联动移动范围外的本地分支。冲突时只处理位于允许路径且不需要产品判断的
   机械冲突，只暂存已解决文件并运行 `git rebase --continue`；其他冲突保留现场并停止。
-- rebase 后要求源 worktree 干净，运行 `git diff --check <target>...HEAD`。构建、测试等超出
+- rebase 后要求源 worktree 干净，运行 `git diff --check <frozen-target-oid>...HEAD`。线性范围可用 `git range-diff <old-base>..<old-head> <frozen-target-oid>..HEAD` 复核补丁；若预检 `merge_commits` 非空，须单独核对原 merge commit 的手工解决内容未丢失，无法确认时停止。构建、测试等超出
   该检查的验证，按仓库规则、用户授权或变更风险执行；未运行时在回执中记录未验证部分。
 
 ## Merge 与临时 worktree
