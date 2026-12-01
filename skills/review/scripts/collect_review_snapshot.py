@@ -140,6 +140,28 @@ def parse_changes(raw: bytes) -> list[dict[str, str | None]]:
     return changes
 
 
+def slice_changes(
+    changes: list[dict[str, str | None]],
+    offset: int,
+    limit: int | None,
+) -> tuple[list[dict[str, str | None]], dict[str, Any] | None]:
+    total = len(changes)
+    if offset < 0 or offset > total:
+        raise SnapshotError("--changes-offset must be within the changes list")
+    if limit is not None and limit < 0:
+        raise SnapshotError("--changes-limit must be non-negative")
+    if offset == 0 and limit is None:
+        return changes, None
+    end = total if limit is None else min(offset + limit, total)
+    return changes[offset:end], {
+        "total": total,
+        "offset": offset,
+        "end": end,
+        "next_offset": end if end < total else None,
+        "complete": offset == 0 and end == total,
+    }
+
+
 def patch_page(raw: bytes, offset: int, limit: int) -> dict[str, Any]:
     text = decode(raw)
     if offset < 0 or offset > len(text) or limit <= 0:
@@ -194,7 +216,13 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         },
     }
     if not unchanged:
-        result.update(changes=parse_changes(evidence["changes"]), patch=page)
+        all_changes = parse_changes(evidence["changes"])
+        paged_changes, changes_meta = slice_changes(
+            all_changes, args.changes_offset, args.changes_limit
+        )
+        result.update(changes=paged_changes, patch=page)
+        if changes_meta is not None:
+            result["changes_page"] = changes_meta
     result["timings_ms"] = {
         "resolve": round((resolved - started) * 1000, 3),
         "evidence": round((time.monotonic() - resolved) * 1000, 3),
@@ -225,6 +253,8 @@ def main() -> int:
     parser.add_argument("--expected-fingerprint")
     parser.add_argument("--patch-offset", type=int, default=0)
     parser.add_argument("--patch-chars", type=int, default=24000)
+    parser.add_argument("--changes-offset", type=int, default=0)
+    parser.add_argument("--changes-limit", type=int)
     try:
         args = parser.parse_args()
         if args.expected_fingerprint is not None and re.fullmatch(r"[0-9a-f]{64}", args.expected_fingerprint) is None:

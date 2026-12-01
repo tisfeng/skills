@@ -31,6 +31,8 @@ helper 不可用时，用同等范围的 Git 命令收集，仍需明确 parent�
 `patch` 默认至多返回 24000 个字符，包含完整 patch 的 SHA-256、总字节数、总字符数、
 `offset/end` 和 `next_offset`。有后续页时，使用返回的完整 SHA 固定原输入参数，
 传入 `--patch-offset <next_offset>` 续读；可用 `--patch-chars <count>` 调整页大小。
+大范围审查可同时传入 `--changes-offset` 与 `--changes-limit` 对 `changes` 独立分页
+（续读 patch 页时可传 `--changes-limit 0` 避免重复输出已读文件清单）。
 分页期间不传 `--expected-fingerprint`，否则未变内容会被省略。
 
 只有所有页的 fingerprint 和 patch 哈希一致，且区间连续覆盖 `[0, total_chars)`，

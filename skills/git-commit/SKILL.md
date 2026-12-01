@@ -58,6 +58,8 @@ description: 起草、创建或汇报 Angular-style 本地 Git 提交。用于�
 2. 完成唯一暂存并复验后，将与预览完全一致的内容写入本任务专用消息文件。
    候选或消息变化时重新审核和展示；用户要求确认时不复用旧批准。
 3. 使用 Skill 内校验器检查消息，再运行 `git commit -F <message-file>`。
+   提交前可记录已审核索引的 tree OID（`git write-tree`）；提交后若新提交 tree 与之不同，
+   在允许路径内的预期格式化改动提示差异，若 hook 带入范围外文件则明确报告额外路径交由用户决定（不自动 amend）。
 4. 以新建完整 commit hash 执行提交后消息一致性校验。校验失败时保留消息文件，
    不 amend，不声称交付完成。
 5. 校验通过后删除本任务消息文件，读取 [统计与提交回执](references/reporting.md)，根据 Git 真实结果交付。
