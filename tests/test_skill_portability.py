@@ -48,7 +48,12 @@ elif arguments[:2] == ["repo", "view"]:
     print(json.dumps({
         "nameWithOwner": "acme/project", "defaultBranchRef": {"name": "main"},
         "isFork": False, "parent": None,
+        "hasIssuesEnabled": True, "isArchived": False,
     }))
+elif arguments[:2] == ["label", "list"]:
+    print(json.dumps([{"name": "bug"}, {"name": "enhancement"}, {"name": "dev"}]))
+elif arguments[:2] == ["issue", "list"]:
+    print("[]")
 elif arguments[:2] == ["api", "graphql"]:
     query = next(value for value in arguments if value.startswith("query="))
     pr = {"id": "PR_1", "url": url, "headRefOid": "head-1", "state": "OPEN"}
@@ -382,6 +387,67 @@ class SkillPortabilityTests(unittest.TestCase):
                     before,
                     "Read-only helpers must not write caches into installed skills",
                 )
+
+    def test_copied_submit_issue_runs_standalone_in_git_and_non_git_consumers(self) -> None:
+        """Copied submit-issue works without git-commit, host rules, or even a Git checkout."""
+
+        standalone_issue = self.root / "standalone-submit-issue" / "submit-issue"
+        shutil.copytree(
+            REPOSITORY_ROOT / "skills" / "submit-issue",
+            standalone_issue,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        self.assertFalse((standalone_issue.parent / "git-commit").exists())
+        self.assertFalse((self.consumer / "AGENTS.md").exists())
+        self.assert_markdown_links_stay_in_copied_skill_closure()
+
+        project = self.make_git_project()
+        issue_template = project / ".github" / "ISSUE_TEMPLATE" / "bug_report.yml"
+        issue_template.parent.mkdir(parents=True)
+        issue_template.write_text(
+            "name: Custom Repo Bug\nbody:\n  - type: textarea\n    id: custom\n    attributes:\n      label: Repository Issue Marker\n",
+            encoding="utf-8",
+        )
+        refs_before = self.git(project, "show-ref").stdout
+        index_before = (project / ".git" / "index").read_bytes()
+        status_before = self.git(project, "status", "--porcelain=v1").stdout
+
+        issue_plan = self.execute(
+            str(standalone_issue / "scripts" / "submit_issue.py"),
+            "plan",
+            "--repo-root", str(project),
+            "--kind", "bug",
+            "--title", "🐞 Portable issue preview fails",
+            "--description", "Verify standalone issue planning ignores repo templates.",
+            "--reproducible", "Reproducible",
+            "--steps", "1. Run standalone plan",
+            "--expected", "Uses bundled template.",
+            "--environment", "macOS 15.0",
+            environment=self.environment,
+            cwd=project,
+        )
+        self.assertEqual(issue_plan.returncode, 0, issue_plan.stderr)
+        plan_payload = json.loads(issue_plan.stdout)
+        self.assertEqual(plan_payload["mode"], "plan")
+        self.assertEqual(plan_payload["repository"], "acme/project")
+        self.assertEqual(plan_payload["labels"], ["bug"])
+        self.assertNotIn("Repository Issue Marker", plan_payload["body"])
+        self.assertEqual(self.git(project, "show-ref").stdout, refs_before)
+        self.assertEqual((project / ".git" / "index").read_bytes(), index_before)
+        self.assertEqual(self.git(project, "status", "--porcelain=v1").stdout, status_before)
+
+        non_git_preflight = self.execute(
+            str(standalone_issue / "scripts" / "submit_issue.py"),
+            "preflight",
+            "--repo", "acme/project",
+            "--kind", "dev",
+            environment=self.environment,
+            cwd=self.consumer,
+        )
+        self.assertEqual(non_git_preflight.returncode, 0, non_git_preflight.stderr)
+        preflight_payload = json.loads(non_git_preflight.stdout)
+        self.assertEqual(preflight_payload["status"], "passed")
+        self.assertEqual(preflight_payload["resolved_labels"], ["dev"])
 
 if __name__ == "__main__":
     unittest.main()
