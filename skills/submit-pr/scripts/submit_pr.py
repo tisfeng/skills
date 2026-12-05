@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import importlib.util
 import json
@@ -29,15 +29,21 @@ PR_BODY_TEMPLATE_FIELDS = (
     "changes",
     "issues",
     "verification",
-    "screenshots",
+    "media_heading",
+    "media",
 )
 PR_BODY_TEMPLATE_PLACEHOLDER = re.compile(r"\{\{(?P<name>[a-z_]+)\}\}")
 UI_SCREENSHOT_NOTICE = (
     "请在 GitHub PR 页面补充截图。 / "
     "Please add screenshots on the GitHub PR page."
 )
+UI_MEDIA_NOTICE = (
+    "请在 GitHub PR 页面补充验证截图或录屏。 / "
+    "Please add verification screenshots or recordings on the GitHub PR page."
+)
 GITHUB_ASSET_URL = r"https://github\.com/user-attachments/assets/[A-Za-z0-9-]+"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm"}
 ISSUE_PATTERNS = (
     re.compile(r"^#[1-9]\d*$"),
     re.compile(
@@ -107,6 +113,31 @@ def measure_phase(
 
 
 @dataclass(frozen=True)
+class MediaAttachment:
+    kind: str
+    label: str
+    source: str
+
+
+class AppendMedia(argparse.Action):
+    """Keep the argument order when image and video flags share a destination."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Sequence[str],
+        option_string: str | None = None,
+    ) -> None:
+        kind = "video" if option_string in ("--video", "--video-file") else "screenshot"
+        label, source = values
+        if self.dest == "media":
+            source = source.strip()
+        items = getattr(namespace, self.dest)
+        setattr(namespace, self.dest, [*items, MediaAttachment(kind, label.strip(), source)])
+
+
+@dataclass(frozen=True)
 class PRContent:
     title: str
     context: str
@@ -117,12 +148,14 @@ class PRContent:
     draft: bool
     issue_policy: str = "neutral"
     related_prs: tuple[tuple[str, str], ...] = ()
-    screenshots: tuple[tuple[str, str], ...] = ()
-    screenshots_incomplete: bool = False
+    media: tuple[MediaAttachment, ...] = ()
+    media_files: tuple[MediaAttachment, ...] = ()
+    media_incomplete: bool = False
+    use_media_heading: bool = False
 
     @property
-    def needs_screenshots(self) -> bool:
-        return self.screenshots_incomplete or (self.ui_change and not self.screenshots)
+    def needs_media(self) -> bool:
+        return self.media_incomplete or bool(self.media_files) or (self.ui_change and not self.media)
 
 
 @dataclass(frozen=True)
@@ -453,8 +486,9 @@ def validate_content(content: PRContent) -> None:
         if reference in references:
             raise SubmitPRError("duplicate related PR reference")
         references.add(reference)
-    for label, url in content.screenshots:
-        validate_single_line(label, "screenshot label")
+    for item in content.media:
+        validate_single_line(item.label, f"{item.kind} label")
+        url = item.source
         try:
             parsed = urlsplit(url)
             valid_url = (
@@ -466,7 +500,7 @@ def validate_content(content: PRContent) -> None:
         except ValueError:
             valid_url = False
         if not valid_url or re.search(r"[\s\x00-\x1f\x7f<>\\]", url):
-            raise SubmitPRError("screenshot URL must be a valid HTTPS image URL")
+            raise SubmitPRError(f"{item.kind} URL must be a valid HTTPS URL")
 
 
 def validate_single_line(value: str, label: str) -> None:
@@ -495,47 +529,55 @@ def escape_image_label(label: str) -> str:
     return re.sub(r"([\\\[\]])", r"\\\1", label)
 
 
+def render_media(item: MediaAttachment) -> str:
+    label = escape_image_label(item.label)
+    if item.kind == "screenshot":
+        return f"![{label}](<{item.source}>)"
+    if re.fullmatch(GITHUB_ASSET_URL, item.source):
+        return item.source
+    return f"[{label}](<{item.source}>)"
+
+
 def render_pr_body_parts(
     content: PRContent,
     *,
     attach_on_create: bool = False,
 ) -> tuple[str, str]:
-    """Return the immutable template prefix and its final screenshot section."""
+    """Return the immutable template prefix and its final media section."""
     validate_content(content)
     links = []
     for issue in content.issues:
         parts = issue.split(maxsplit=1)
         links.append("- " + " — ".join(parts))
     links.extend(f"- {url} — {relationship}" for url, relationship in content.related_prs)
-    screenshots = []
-    for label, url in content.screenshots:
-        screenshots.append(f"![{escape_image_label(label)}](<{url}>)")
-    if content.screenshots_incomplete or (content.needs_screenshots and not attach_on_create):
-        screenshots.append(UI_SCREENSHOT_NOTICE)
+    media = [render_media(item) for item in content.media]
+    if content.media_incomplete or (content.needs_media and not attach_on_create):
+        media.append(UI_MEDIA_NOTICE if content.use_media_heading else UI_SCREENSHOT_NOTICE)
     generated = {
         "context": content.context.strip(),
         "changes": content.changes.strip(),
         "issues": "\n".join(links),
         "verification": content.verification.strip(),
+        "media_heading": "验证附件 / Verification Media" if content.use_media_heading else "截图 / Screenshots",
     }
-    template_prefix, _, suffix = load_pr_body_template().partition("{{screenshots}}")
+    template_prefix, _, suffix = load_pr_body_template().partition("{{media}}")
     if suffix.strip():
-        raise SubmitPRError("the screenshot placeholder must end the bundled PR body template")
+        raise SubmitPRError("the media placeholder must end the bundled PR body template")
     prefix = PR_BODY_TEMPLATE_PLACEHOLDER.sub(
         lambda match: generated[match.group("name")],
         template_prefix,
     )
-    screenshot_section = "\n\n".join(screenshots)
-    if not screenshot_section and not attach_on_create:
-        screenshot_section = "N/A"
-    if content.issue_policy == "forbid" and AUTO_CLOSE_PATTERN.search(prefix + screenshot_section):
+    media_section = "\n\n".join(media)
+    if not media_section and not attach_on_create:
+        media_section = "N/A"
+    if content.issue_policy == "forbid" and AUTO_CLOSE_PATTERN.search(prefix + media_section):
         raise SubmitPRError("PR body contains a GitHub auto-closing Issue reference")
-    return prefix, screenshot_section
+    return prefix, media_section
 
 
 def render_pr_body(content: PRContent) -> str:
-    prefix, screenshots = render_pr_body_parts(content)
-    return (prefix + screenshots).rstrip() + "\n"
+    prefix, media = render_pr_body_parts(content)
+    return (prefix + media).rstrip() + "\n"
 
 
 def parse_status(status_text: str) -> dict[str, list[str]]:
@@ -744,6 +786,9 @@ def ensure_commit_range(
 
 
 def prepare_content(args: argparse.Namespace) -> PRContent:
+    media = tuple(args.media)
+    files = tuple(args.media_files)
+    validate_media_file_options(files, args.issue_policy)
     return PRContent(
         title=args.title,
         context=args.context,
@@ -754,8 +799,10 @@ def prepare_content(args: argparse.Namespace) -> PRContent:
         draft=args.draft,
         issue_policy=args.issue_policy,
         related_prs=tuple((url.strip(), reason.strip()) for url, reason in args.related_pr),
-        screenshots=tuple((label.strip(), url.strip()) for label, url in args.screenshot),
-        screenshots_incomplete=args.screenshots_incomplete,
+        media=media,
+        media_files=files,
+        media_incomplete=args.screenshots_incomplete or args.media_incomplete,
+        use_media_heading=args.media_incomplete or any(item.kind == "video" for item in (*media, *files)),
     )
 
 
@@ -875,8 +922,8 @@ def build_plan(
         )
     preflight_branch_safety(repo_root, context, args)
     content = prepare_content(args)
-    body_prefix, screenshots = render_pr_body_parts(content)
-    body = (body_prefix + screenshots).rstrip() + "\n"
+    body_prefix, media = render_pr_body_parts(content)
+    body = (body_prefix + media).rstrip() + "\n"
     status = parse_status(git_status_output(repo_root))
     head_sha, commits, files = ensure_commit_range(
         repo_root,
@@ -921,8 +968,13 @@ def build_plan(
         "commits": commits,
         "files": files,
         "working_tree": status,
-        "needs_screenshots": content.needs_screenshots,
+        "needs_media": content.needs_media,
+        "needs_screenshots": content.needs_media,
     }
+    if content.media_files:
+        plan["pending_media"] = [
+            {"kind": item.kind, "label": item.label} for item in content.media_files
+        ]
     return plan, body
 
 
@@ -1093,58 +1145,62 @@ def push_head_branch(
     return action
 
 
-def screenshot_files(args: argparse.Namespace) -> tuple[tuple[str, Path], ...]:
-    files = tuple((label.strip(), Path(path).absolute()) for label, path in args.screenshot_file)
+def validate_media_file_options(files: Sequence[MediaAttachment], issue_policy: str) -> None:
     if len(files) > 50:
-        raise SubmitPRError("--screenshot-file accepts at most 50 images")
-    for label, path in files:
-        validate_single_line(label, "screenshot label")
-        if args.issue_policy == "forbid" and AUTO_CLOSE_PATTERN.search(label):
-            raise SubmitPRError("screenshot label contains a GitHub auto-closing Issue reference")
-        if path.suffix.lower() not in IMAGE_EXTENSIONS:
-            raise SubmitPRError(f"unsupported screenshot file type: {path}")
-    if len({label for label, _ in files}) != len(files):
-        raise SubmitPRError("--screenshot-file labels must be distinct")
-    return files
+        raise SubmitPRError("at most 50 files can be attached with --screenshot-file and --video-file")
+    for item in files:
+        validate_single_line(item.label, f"{item.kind} label")
+        if issue_policy == "forbid" and AUTO_CLOSE_PATTERN.search(item.label):
+            raise SubmitPRError(f"{item.kind} label contains a GitHub auto-closing Issue reference")
+        extensions = VIDEO_EXTENSIONS if item.kind == "video" else IMAGE_EXTENSIONS
+        if Path(item.source).suffix.lower() not in extensions:
+            raise SubmitPRError(f"unsupported {item.kind} file type: {item.source}")
+    if len({(item.kind, item.label) for item in files}) != len(files):
+        raise SubmitPRError("attachment file labels must be distinct within each media type")
 
 
-def validate_creation_attachments(repo_root: Path, files: Sequence[tuple[str, Path]]) -> None:
-    if len({path.resolve() for _, path in files}) != len(files):
-        raise SubmitPRError("the same screenshot file cannot be attached twice")
-    for _, path in files:
-        if not path.is_file():
-            raise SubmitPRError(f"screenshot file is not accessible: {path}")
+def validate_creation_attachments(repo_root: Path, files: Sequence[MediaAttachment]) -> None:
+    if len({Path(item.source).resolve() for item in files}) != len(files):
+        raise SubmitPRError("the same file cannot be attached twice")
+    for item in files:
+        if not Path(item.source).is_file():
+            raise SubmitPRError(f"{item.kind} file is not accessible: {item.source}")
     help_text = run_command(["gh", "pr", "create", "--help"], cwd=repo_root).stdout
     if "--attach" not in help_text:
         raise SubmitPRError(
             "this GitHub CLI does not support gh pr create --attach; "
-            "upgrade gh or upload the screenshots in GitHub and pass their URLs"
+            "upgrade gh or upload the attachments in GitHub and pass their URLs"
         )
 
 
 def read_creation_attachments(
     pr: dict[str, Any],
     upload_body: str,
-    files: Sequence[tuple[str, Path]],
+    files: Sequence[MediaAttachment],
     content: PRContent,
 ) -> list[dict[str, str]]:
-    """Accept only the ordered image suffix GitHub CLI can append to the frozen body."""
+    """Match the ordered suffix since GitHub CLI stops at the first failed upload."""
     body = pr.get("body")
     prefix = upload_body.rstrip() + "\n\n"
     if not isinstance(body, str) or not body.startswith(prefix):
-        raise SubmitPRError("PR body differs from the planned body for screenshot creation")
+        raise SubmitPRError("PR body differs from the planned body for attachment creation")
     paragraphs = body[len(prefix):].rstrip().split("\n\n")
     if len(paragraphs) > len(files):
         raise SubmitPRError("PR body contains more attachments than requested")
-    urls = {url for _, url in content.screenshots}
+    urls = {item.source for item in content.media}
     uploaded = []
-    for paragraph, (label, _) in zip(paragraphs, files):
-        alt = re.escape(escape_image_label(label))
-        match = re.fullmatch(rf"!\[{alt}\]\(({GITHUB_ASSET_URL})\)", paragraph)
+    for paragraph, item in zip(paragraphs, files):
+        pattern = rf"({GITHUB_ASSET_URL})"
+        if item.kind == "screenshot":
+            alt = re.escape(escape_image_label(item.label))
+            pattern = rf"!\[{alt}\]\({pattern}\)"
+        match = re.fullmatch(pattern, paragraph)
         if not match or match[1] in urls:
-            raise SubmitPRError(f"PR body does not contain the expected GitHub attachment for {label!r}")
+            raise SubmitPRError(
+                f"PR body does not contain the expected GitHub {item.kind} attachment for {item.label!r}"
+            )
         urls.add(match[1])
-        uploaded.append({"label": label, "url": match[1]})
+        uploaded.append({"kind": item.kind, "label": item.label, "url": match[1]})
     return uploaded
 
 
@@ -1152,7 +1208,7 @@ def create_pr(
     repo_root: Path,
     plan: dict[str, Any],
     body: str,
-    files: Sequence[tuple[str, Path]],
+    files: Sequence[MediaAttachment],
 ) -> tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="submit-pr-") as directory:
         body_file = Path(directory) / "body.md"
@@ -1174,14 +1230,16 @@ def create_pr(
         ]
         if plan["draft"]:
             command.append("--draft")
-        for index, (label, path) in enumerate(files, start=1):
+        for index, item in enumerate(files, start=1):
+            path = Path(item.source)
             # Keep original file paths out of Markdown's attachment rewrite scope.
-            staged_image = Path(directory) / f"screenshot-{index}{path.suffix.lower()}"
+            staged_file = Path(directory) / f"attachment-{index}{path.suffix.lower()}"
             try:
-                shutil.copyfile(path, staged_image)
+                shutil.copyfile(path, staged_file)
             except OSError as error:
-                raise SubmitPRError(f"cannot prepare screenshot {path}: {error}") from error
-            command.extend(("--attach", f"{staged_image}#{label}"))
+                raise SubmitPRError(f"cannot prepare {item.kind} {path}: {error}") from error
+            argument = f"{staged_file}#{item.label}" if item.kind == "screenshot" else str(staged_file)
+            command.extend(("--attach", argument))
         result = run_command(command, cwd=repo_root, check=not files)
     url = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
     repository = re.escape(plan["repository"])
@@ -1220,7 +1278,6 @@ def verify_pr(
     plan: dict[str, Any],
     *,
     require_head_sha: bool = True,
-    allow_cli_image_syntax: bool = False,
 ) -> None:
     expected = {
         "state": "OPEN",
@@ -1233,29 +1290,17 @@ def verify_pr(
     if require_head_sha:
         expected["headRefOid"] = plan["head_sha"]
     mismatches: list[str] = []
+    number = pr.get("number")
+    if type(number) is not int or number < 1 or pr.get("url") != (
+        f"https://github.com/{plan['repository']}/pull/{number}"
+    ):
+        mismatches.append("PR number and URL do not identify a PR in the planned repository")
     for field, expected_value in expected.items():
         if pr.get(field) != expected_value:
             mismatches.append(
                 f"{field}: expected {expected_value!r}, got {pr.get(field)!r}"
             )
     actual_body = pr.get("body")
-    if (
-        allow_cli_image_syntax
-        and isinstance(actual_body, str)
-        and actual_body.startswith(plan["body_prefix"])
-    ):
-        prefix = plan["body_prefix"]
-        screenshots = re.sub(
-            rf"^(!\[(?:\\.|[^\]\\\n])*\])\(({GITHUB_ASSET_URL})\)$",
-            r"\1(<\2>)",
-            actual_body[len(prefix):],
-            flags=re.MULTILINE,
-        )
-        paragraphs = screenshots.rstrip().split("\n\n")
-        if paragraphs.count(UI_SCREENSHOT_NOTICE) == 1:
-            paragraphs.remove(UI_SCREENSHOT_NOTICE)
-            paragraphs.append(UI_SCREENSHOT_NOTICE)
-        actual_body = prefix + "\n\n".join(paragraphs)
     if not isinstance(actual_body, str) or actual_body.rstrip() != plan["body"].rstrip():
         mismatches.append("body differs from the generated PR body")
     if plan["issue_policy"] == "forbid" and pr.get("closingIssuesReferences") != []:
@@ -1290,6 +1335,23 @@ def pr_verification_receipt(pr: dict[str, Any]) -> dict[str, Any]:
         "body_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
         "head_sha": pr.get("headRefOid"),
     }
+
+
+def normalize_cli_media_body(body: str, prefix: str, original_notice: str | None) -> str:
+    """Accept equivalent image markup and the original CLI notice placement."""
+    if not body.startswith(prefix):
+        return body
+    media = re.sub(
+        rf"^(!\[(?:\\.|[^\]\\\n])*\])\(({GITHUB_ASSET_URL})\)$",
+        r"\1(<\2>)",
+        body[len(prefix):],
+        flags=re.MULTILINE,
+    )
+    paragraphs = media.rstrip().split("\n\n")
+    if original_notice is not None and paragraphs.count(original_notice) == 1:
+        paragraphs.remove(original_notice)
+        paragraphs.append(original_notice)
+    return prefix + "\n\n".join(paragraphs)
 
 
 def plan_from_apply_receipt(
@@ -1338,19 +1400,22 @@ def plan_from_apply_receipt(
         if value is not None and value != receipt.get(key):
             raise SubmitPRError(f"--{option.replace('_', '-')} must match the apply receipt")
 
-    content = prepare_content(args)
+    # Pre-video receipts always used the screenshot heading.
+    content = replace(prepare_content(args), use_media_heading=receipt.get("use_media_heading", False))
+    if content.media_files:
+        raise SubmitPRError("--apply-receipt requires attachment URLs, not local files")
     if (
         content.title.strip() != verification.get("title")
         or content.draft is not receipt.get("draft")
         or content.issue_policy != receipt.get("issue_policy")
     ):
         raise SubmitPRError("title, Draft state, and Issue policy must match the apply receipt")
-    body_prefix, screenshots = render_pr_body_parts(content)
-    non_screenshot_sha256 = receipt.get("non_screenshot_sha256")
-    if non_screenshot_sha256 is None:
-        raise SubmitPRError("apply receipt lacks a non-screenshot body digest; use an updated apply receipt")
-    if hashlib.sha256(body_prefix.encode("utf-8")).hexdigest() != non_screenshot_sha256:
-        raise SubmitPRError("non-screenshot PR body differs from the original apply receipt")
+    body_prefix, media = render_pr_body_parts(content)
+    body_digest = receipt.get("non_media_sha256", receipt.get("non_screenshot_sha256"))
+    if body_digest is None:
+        raise SubmitPRError("apply receipt lacks a non-media body digest; use an updated apply receipt")
+    if hashlib.sha256(body_prefix.encode("utf-8")).hexdigest() != body_digest:
+        raise SubmitPRError("non-media PR body differs from the original apply receipt")
     plan = {
         "mode": "plan",
         "repository": repository,
@@ -1364,17 +1429,24 @@ def plan_from_apply_receipt(
         "draft": content.draft,
         "issue_policy": content.issue_policy,
         "title": content.title.strip(),
-        "body": (body_prefix + screenshots).rstrip() + "\n",
-        "body_prefix": body_prefix,
-        "needs_screenshots": content.needs_screenshots,
+        "body": (body_prefix + media).rstrip() + "\n",
+        "needs_media": content.needs_media,
+        "needs_screenshots": content.needs_media,
     }
     if args.verify_pr is not None:
         pr = view_pr(repo_root, repository, str(number))
         if pr.get("number") != number or pr.get("url") != plan["pr_url"]:
             raise SubmitPRError("gh pr view returned a different PR than the apply receipt")
-        verify_pr(pr, plan, allow_cli_image_syntax=True)
+        body = pr.get("body")
+        expected = plan
+        if isinstance(body, str):
+            original_notice = None
+            if hashlib.sha256(body.encode("utf-8")).hexdigest() == verification.get("body_sha256"):
+                original_notice = UI_MEDIA_NOTICE if content.use_media_heading else UI_SCREENSHOT_NOTICE
+            if normalize_cli_media_body(body, body_prefix, original_notice).rstrip() == plan["body"].rstrip():
+                expected = {**plan, "body": body}
+        verify_pr(pr, expected)
         plan["pr_verification"] = pr_verification_receipt(pr)
-    del plan["body_prefix"]
     return plan
 
 
@@ -1441,8 +1513,8 @@ def preflight_command(args: argparse.Namespace, repo_root: Path) -> dict[str, An
 def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
     started = time.monotonic()
     timings_ms: dict[str, float] = {}
-    files = screenshot_files(args)
     content = prepare_content(args)
+    files = content.media_files
     uploaded: list[dict[str, str]] = []
     attachment_warning = ""
     with measure_phase(timings_ms, "worktree_check"):
@@ -1474,18 +1546,20 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
         raise SubmitPRError("multiple open PRs exist for the same head/base")
     upload_body = plan["body"]
     if files:
-        prefix, screenshots = render_pr_body_parts(content, attach_on_create=True)
-        upload_body = (prefix + screenshots).rstrip() + "\n"
+        prefix, media = render_pr_body_parts(content, attach_on_create=True)
+        upload_body = (prefix + media).rstrip() + "\n"
         if not open_prs:
             validate_creation_attachments(repo_root, files)
     if open_prs:
         with measure_phase(timings_ms, "existing_pr_validation"):
-            existing_body = open_prs[0].get("body")
-            if files and (
-                not isinstance(existing_body, str) or existing_body.rstrip() != plan["body"].rstrip()
-            ):
-                uploaded = read_creation_attachments(open_prs[0], upload_body, files, content)
-                plan["body"] = open_prs[0]["body"]
+            if files:
+                existing_body = open_prs[0].get("body")
+                body_without_files = render_pr_body(replace(content, media_files=()))
+                if not isinstance(existing_body, str) or existing_body.rstrip() not in (
+                    plan["body"].rstrip(), body_without_files.rstrip(),
+                ):
+                    uploaded = read_creation_attachments(open_prs[0], upload_body, files, content)
+                plan["body"] = existing_body
             verify_pr(open_prs[0], plan, require_head_sha=bool(files))
     with measure_phase(timings_ms, "local_branch"):
         branch_action = ensure_local_branch(
@@ -1511,13 +1585,21 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
         pr_action = "created"
     with measure_phase(timings_ms, "final_pr_verification"):
         pr = view_pr(repo_root, plan["repository"], pr_reference)
-        if pr_action == "created" and files:
+        if pr_action == "reused" and pr.get("number") != open_prs[0]["number"]:
+            raise SubmitPRError("gh pr view returned a different PR than gh pr list")
+        if pr_action == "created":
             if pr.get("url") != pr_reference:
                 raise SubmitPRError("gh pr view returned a different PR than gh pr create")
-            uploaded = read_creation_attachments(pr, upload_body, files, content)
-            plan["body"] = pr["body"]
+            if files:
+                uploaded = read_creation_attachments(pr, upload_body, files, content)
+                plan["body"] = pr["body"]
         verify_pr(pr, plan)
     timings_ms["total"] = round((time.monotonic() - started) * 1000, 3)
+    missing = [{"kind": item.kind, "label": item.label} for item in files[len(uploaded):]]
+    needs_media = content.media_incomplete or bool(missing) or (
+        content.ui_change and not (content.media or uploaded)
+    )
+    body_digest = hashlib.sha256(plan["body_prefix"].encode("utf-8")).hexdigest()
     result = {
         "mode": "apply",
         "repository": plan["repository"],
@@ -1536,15 +1618,24 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
         "pr_number": pr.get("number"),
         "pr_url": pr.get("url"),
         "pr_verification": pr_verification_receipt(pr),
-        "non_screenshot_sha256": hashlib.sha256(plan["body_prefix"].encode("utf-8")).hexdigest(),
+        "use_media_heading": content.use_media_heading,
+        "non_media_sha256": body_digest,
+        "non_screenshot_sha256": body_digest,
         "timings_ms": timings_ms,
-        "needs_screenshots": plan["needs_screenshots"],
+        "needs_media": needs_media,
+        "needs_screenshots": needs_media,
     }
     if files:
-        missing = [label for label, _ in files[len(uploaded):]]
-        result["uploaded_screenshots"] = uploaded
-        result["missing_screenshots"] = missing
-        result["needs_screenshots"] = content.screenshots_incomplete or bool(missing)
+        result["uploaded_media"] = uploaded
+        result["missing_media"] = missing
+        if any(item.kind == "screenshot" for item in files):
+            result["uploaded_screenshots"] = [
+                {"label": item["label"], "url": item["url"]}
+                for item in uploaded if item["kind"] == "screenshot"
+            ]
+            result["missing_screenshots"] = [
+                item["label"] for item in missing if item["kind"] == "screenshot"
+            ]
         if attachment_warning:
             result["attachment_warning"] = attachment_warning
     return result
@@ -1588,17 +1679,19 @@ def build_parser() -> argparse.ArgumentParser:
             default="neutral",
         )
         subparser.add_argument("--ui-change", action="store_true")
-        subparser.add_argument(
-            "--screenshot", action="append", nargs=2, default=[], metavar=("LABEL", "URL"),
-        )
+        for option in ("screenshot", "video"):
+            subparser.add_argument(
+                f"--{option}", action=AppendMedia, dest="media", nargs=2, default=[], metavar=("LABEL", "URL"),
+            )
+            subparser.add_argument(
+                f"--{option}-file", action=AppendMedia, dest="media_files", nargs=2, default=[],
+                metavar=("LABEL", "PATH"),
+            )
         subparser.add_argument("--screenshots-incomplete", action="store_true")
+        subparser.add_argument("--media-incomplete", action="store_true")
         if command == "plan":
             subparser.add_argument("--verify-pr", type=int, metavar="NUMBER")
             subparser.add_argument("--apply-receipt", metavar="PATH")
-        else:
-            subparser.add_argument(
-                "--screenshot-file", action="append", nargs=2, default=[], metavar=("LABEL", "PATH"),
-            )
         subparser.add_argument("--draft", action="store_true")
     return parser
 

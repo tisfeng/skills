@@ -87,7 +87,8 @@ PR 标题使用 Angular-style `type(scope): subject`，subject 统一使用英�
 2. `变更内容 / Changes`：说明实际改变的行为或实现，不重复验证结果。
 3. `关联 Issue / Linked Issues`：列出有证据的关联 Issue 和 PR，并简述各自与本次改动的关系。
 4. `验证 / Verification`：只列实际执行的检查及结果；未执行时写明原因。
-5. `截图 / Screenshots`：内嵌已有验证图片，有截图缺口时保留补图提示。非 UI 修改既无图片也无缺口时使用 `N/A`。
+5. `验证附件 / Verification Media` 展示录屏及补充截图，缺少材料时显示提示。现有截图调用保留
+   `截图 / Screenshots`。非 UI 修改既无附件也无缺口时使用 `N/A`。
 
 调用 Agent 不发现或读取目标仓库根目录、`docs/`、`.github/` 或其他位置的 GitHub PR 模板，
 也不把其中的标题、说明或 checklist 合并进正文。目标仓库的明确规则仍可约束语言、证据和 Issue
@@ -111,11 +112,11 @@ helper 要求 `--title`、`--context`、`--changes` 和 `--verification`；不�
 对话语言，也不能单独视为仓库语言要求。
 
 PR 正文默认使用一种首选语言。Context、Changes、Verification、调用 Agent 自拟的 Issue 或
-截图说明，以及用户可见的最终报告都使用该语言；只有用户或仓库明确要求时才生成双语正文。
+附件说明，以及用户可见的最终报告都使用该语言；只有用户或仓库明确要求时才生成双语正文。
 引用 PR 标题时保留其英文原文；Angular `type(scope)`、Issue 关键字、命令、路径、branch、SHA、
 API、产品名和检查名等技术标识保留原文。
 
-固定模板的双语标题、`N/A` 和 helper 固定截图提示属于稳定结构，不参与语言推断。调用 Agent
+固定模板的双语标题、`N/A` 和 helper 固定附件提示属于稳定结构，不参与语言推断。调用 Agent
 在运行 helper 前负责检查标题使用英文、正文与首选语言一致，并在 PR 预览中分别显示标题语言
 和正文语言及来源；helper 只校验格式并原样渲染传入内容，不检测语言或翻译。
 
@@ -149,48 +150,60 @@ API、产品名和检查名等技术标识保留原文。
 
 关联条目只渲染引用和说明。已有 Issue 自动关闭策略照常应用。
 
-## 截图交付
+## 验证附件交付
 
-1. 生成 PR 预览前，主动检查本对话中的图片、附件、链接和工具产物，包括调用 Skill 之前已有的材料。
-   核对截图是否来自本次 PR 的实际验证，并确认所展示的页面、主题或状态。找到匹配且可访问的
-   截图就直接复用，无需用户再次提供。若图片只在聊天中可见，且无法取得原图或可用 URL，
-   报告该截图及访问缺口。
-   UI 修改传 `--ui-change`。每张已有可用 HTTPS URL 的验证图片都传 `--screenshot '描述' URL`。
-   全部齐备时截图区域只含图片，仍有待交付的截图时追加 `--screenshots-incomplete` 保留补图提示。
-   无 URL 的 UI 修改自动显示提示，无需因此改成 Draft。
-2. 纯 `plan` 仅嵌入已有 URL，预览中列出已有但待上传的截图及其用途。获准交付时，主动上传
-   可访问的验证截图文件，包括对话附件和工具产物。
-   若能访问 GitHub 的 PR 创建编辑器并上传本地文件，使用
-   [GitHub 网页附件](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
-   取得图片 URL，将其交给 helper 渲染，创建仍由 helper 执行。
-   浏览器不可用时，将待上传图片逐张传给 `apply --screenshot-file '描述' PATH`，每张使用不同描述。
-   此时仅当还有未列入本次上传的缺图时传 `--screenshots-incomplete`。
-   helper 只在需要新建 PR 时使用 [GitHub CLI 的 `gh pr create --attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)，
-   并验证 GitHub 在截图区域写入的图片链接。已有 PR 保持原正文，缺图继续按下一步处理。
-3. 需要在创建后补传时，先用 helper 创建或复用并验证 PR。将原始 apply JSON 保存到仓库外的任务文件，
-   并保留已验证正文的参数。读回该 PR 后，在正文编辑器中上传附件，取得 URL 并保留在任务上下文中。
-   此时保持编辑器未保存。补传要求上传与正文保存分开执行。`gh pr edit --attach` 会在上传后自动写回
-   上传前读取的正文，不能用于此步骤。无法分开执行时报告上传缺口，保留现有正文。
-4. 使用最终截图 URL 运行 `plan --apply-receipt <file>` 生成预期正文，沿用原始标题、Draft、Issue 策略及
-   非截图内容。helper 用原始回执的摘要拒绝非截图正文变化。准备好截图区域的改动，再用最近一次已验证正文的参数运行
-   `plan --apply-receipt <file> --verify-pr <number>` 立即读回并核对。发现正文或 PR 身份有漂移时停止保存。
-   核对通过后立即保存，或使用只更新正文的 `gh pr edit <number> --repo <repo> --body-file <file>`。
-   若仍有截图缺口，保留补图提示并报告原因。
-   远程读取和保存是两次操作，期间发现并发编辑时停止。
-5. 用最终正文参数运行同一个 `plan --apply-receipt <file> --verify-pr <number>` 命令，只读核对完整
-   正文、PR 身份、原始 head SHA、标题、Draft 和 Issue 策略。再检查 GitHub 渲染页上的图片是否加载，
-   使用目标读者有权访问的会话核对私有附件。图片加载失败时继续处理，必要时保留补图提示并复验。
-   无法检查实际渲染时如实说明。
+### 选择材料
 
-附件重试先读取同一个 PR 和已取得的 URL。正文已与最终版本一致时直接复验。正文仍是上次验证版本时，
-复用已取得的 URL，只上传仍缺失的文件。上次上传或保存结果不明时，先核对编辑器和远程正文。
-无法核实时报告缺口，保留原 PR。
+- 静态布局、文案、主题或终态用截图。动画、流式更新、手势和多步交互优先用短录屏，覆盖需要
+  评审的动作及结果。数值、边界或终态在录屏里难以辨认时，再加少量关键帧。例如窗口随译文两次
+  上移后固定顶边并继续滚动，录屏展示连续过程，截图可补充最终位置或尺寸。
+- 预览前主动检查当前对话中已有的图片、录屏、链接和工具产物，包括调用 Skill 之前的材料。
+  核对材料来自本次实际验证，覆盖要展示的状态或过程，并逐一检查画面、音频和文件中是否有敏感
+  内容。优先复用匹配、可访问且通过脱敏检查的材料。同一验收点已有清楚的证据时省去重复图片
+  或片段。材料只在聊天中可见且无法取得文件或可用 URL 时说明缺口。
 
-CLI 新建部分成功时，即使命令返回非零，helper 也会读回返回 URL 对应的 PR。只有已验证的身份、正文和
-已上传图片才进入回执。以 `uploaded_screenshots` 中的标签和 URL 重建已验证正文，按
-`missing_screenshots` 继续补图。若原始正文没有显式补图提示，重建旧正文时省略
-`--screenshots-incomplete`，在生成仍有缺口的目标正文时再加上。使用同一组本地文件重试可识别和复用
-尚未编辑的 CLI 创建结果。发生后续正文编辑后，使用原始回执复验。
+### 预览与新建
+
+- UI 修改传 `--ui-change`。已有 HTTPS URL 时传 `--screenshot '描述' URL` 或 `--video '描述' URL`。
+  图片渲染为带替代文本的 Markdown 图像。GitHub 视频附件 URL 独占一个段落，显示内嵌播放器。
+  视频说明可在 Verification 写明。其他 HTTPS 视频 URL 渲染为带说明的可点击链接，交付时须
+  核对目标读者能打开并播放。需要内嵌播放器时先上传操作者有权分享且已脱敏的视频文件。
+- 本地文件传 `--screenshot-file '描述' PATH` 或 `--video-file '描述' PATH`，同类文件的描述各不相同。
+  视频支持 MP4、MOV 和 WebM，优先使用兼容性较好的 H.264 MP4。四个选项都可以重复。只读
+  `plan` 内嵌已有 URL，并在 `pending_media` 列出待上传文件的类型和描述，供预览说明用途。
+- 显式缺少截图或录屏时传 `--media-incomplete`。已有截图调用可继续用 `--screenshots-incomplete`。
+  无附件的 UI 修改自动显示提示，无需因此改成 Draft。指定本地文件供 `apply` 上传时，仅在仍有
+  本次上传未涵盖的缺口时显式传入补传标记。
+- 获准交付后，可用 [GitHub 网页附件编辑器](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
+  上传脱敏文件，将取得的 URL 交给 helper 渲染并创建 PR。文件也可交给 `apply`，helper 仅在新建 PR
+  时使用 [GitHub CLI 的 `gh pr create --attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)
+  上传。图片传替代文本，视频只传文件路径。上传成功的条目按文件参数顺序追加在已有 URL 后，
+  helper 按顺序检查附件类型与正文格式。复用已有 PR 时，缺口按下面的补传流程处理。
+
+### 补传与复验
+
+1. 保存原始 apply JSON 到仓库外的任务文件，同时保存已验证正文参数。先读回同一个 PR 核对身份、
+   head 和现有正文，再到正文编辑器上传缺失文件并记录 URL，保持编辑器未保存。
+   上传与正文保存分别执行。`gh pr edit --attach` 会自动写回上传前读取的正文。
+   无法分开上传与保存时，保留现有正文并报告缺口。
+2. 用 `plan --apply-receipt <file>` 和最终的截图及视频 URL 生成预期正文。保留原章节标题、
+   标题、Draft、Issue 策略、既有附件及附件章节之前的正文。保存前立即用上一次已验证正文
+   的参数运行 `plan --apply-receipt <file> --verify-pr <number>`。匹配后在编辑器保存，或用
+   `gh pr edit <number> --repo <repo> --body-file <file>` 只更新正文。发现 PR 身份、head
+   或正文漂移时停止保存。仍有缺口时保留提示并说明原因。
+3. 用最终正文参数再次运行 `plan --apply-receipt <file> --verify-pr <number>`，核对完整正文、
+   PR 身份、原始 head SHA、标题、Draft 和 Issue 策略。用目标读者有权访问的会话打开 GitHub
+   渲染页，确认图片加载、GitHub 视频播放器可播放，外链视频可访问。失败时继续处理，
+   必要时保留提示并复验。无法检查渲染或播放时如实说明。
+
+重试先读回同一个 PR。正文已符合目标时直接复验。正文仍是上次验证版本时，复用已取得的 URL，
+只上传缺失文件。上传或保存结果不明时，先核对编辑器和远程正文。无法核实时保留原 PR 并报告缺口。
+
+CLI 部分上传成功时，即使命令返回非零，helper 也会核对返回 URL 对应的 PR，并在回执中列出实际
+发布的附件与缺失项。按原 URL 参数、`uploaded_media` 的顺序恢复旧正文，依 `kind` 分别使用
+`--screenshot` 与 `--video`，再按 `missing_media` 补齐。复验旧正文时保留当时的补传标记，准备
+新正文时再按剩余缺口调整。PR 尚未编辑时，原样重试可复用已有 PR，无需再次上传已成功的附件。
+后续正文编辑后，使用原始回执复验。
 
 ## GitHub 写入
 
@@ -238,7 +251,7 @@ gh pr create \
 远程分支与计划 SHA 相同则复用，是其祖先则普通快进推送，领先或分叉时停止。
 目标仓库要求特定 Issue 策略时显式传入 `--issue-policy`；未指定时使用 `neutral`。
 
-最终 PR 验证和适用的截图交付检查完成后报告结果。默认不等待 CI，也不要求 checks 成功；仅当用户
+最终 PR 验证和适用的附件检查完成后报告结果。默认不等待 CI，也不要求 checks 成功；仅当用户
 或目标仓库规则明确要求时，调用 Agent 才在 helper 返回后单独查询或等待 checks。CI 查询结果不能
 替代上述 PR 状态、身份、正文和 head SHA 验证。
 
@@ -254,19 +267,22 @@ helper 向 stdout 输出 JSON。apply 结果包含：
 - `push_action`：`created`、`updated` 或 `reused`
 - `pr_action`：`created` 或 `reused`
 - `pr_verification`：最终验证状态、PR state/title、正文 SHA-256 和远程 head SHA
-- `non_screenshot_sha256`：原始非截图正文摘要，用于补传计划与复验
-- 使用 `--screenshot-file` 时额外返回 `uploaded_screenshots`（描述与 URL）、
-  `missing_screenshots`（缺失的描述），并在 CLI 返回错误说明时附上 `attachment_warning`
+- `non_media_sha256`：附件章节之前的原始正文摘要，含章节标题，用于补传计划与复验
+- 使用本地文件参数时返回 `uploaded_media`（类型、描述与 URL）和 `missing_media`（类型与描述）。
+  CLI 返回非零且带错误说明时附上 `attachment_warning`。
+- 兼容字段 `non_screenshot_sha256` 和 `needs_screenshots` 分别沿用 `non_media_sha256` 和
+  `needs_media` 的值。使用 `--screenshot-file` 时，`uploaded_screenshots` 与 `missing_screenshots`
+  仍按原有格式报告图片。
 - `timings_ms`：apply 的 worktree、认证、拓扑、fetch、计划复验、PR 查询、push、创建和最终验证
   等阶段耗时；用于诊断而不是固定性能承诺
-- `needs_screenshots`：UI 修改且没有截图、仍有指定附件缺失，或显式传入 `--screenshots-incomplete` 时为 `true`
+- `needs_media`：UI 修改且没有验证附件、指定附件尚未交付，或显式传入补传标记时为 `true`
 
 常规 plan 结果包含 `current_branch`；detached checkout 为 `null`。`planned_branch_action` 使用
 `would-create`、`would-update`、`would-reuse` 或 `current`，且不会执行对应 Git 写入。
 `plan --apply-receipt <file>` 使用成功的 apply JSON 回执渲染后续正文，返回冻结的 PR 身份、head SHA
 和预期正文。追加 `--verify-pr <number>` 时，只读核对回执中的 PR 并返回 `pr_verification`。
 这两种用法均无需重新发现拓扑或检查当前 checkout 的 head 或缓存的 base。
-缺少非截图正文摘要的旧回执无法用于截图补传。
+补传需要含正文前缀摘要的回执，旧回执的 `non_screenshot_sha256` 仍可使用。
 
 调用 Agent 应直接使用成功 JSON 生成最终回执，不再为相同字段读取完整 PR 正文。只有 helper 返回
 成功并且 `pr_verification.status == "passed"` 时才可声称对应版本的 PR 正文验证通过。

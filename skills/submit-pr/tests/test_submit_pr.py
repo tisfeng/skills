@@ -105,8 +105,8 @@ class RenderTests(unittest.TestCase):
         body = submit_pr.render_pr_body(
             self.content(
                 ui_change=True,
-                screenshots=(("Light [README]", "https://example.org/light.png"),),
-                screenshots_incomplete=True,
+                media=(submit_pr.MediaAttachment("screenshot", "Light [README]", "https://example.org/light.png"),),
+                media_incomplete=True,
             )
         )
         self.assertIn(r"![Light \[README\]](<https://example.org/light.png>)", body)
@@ -117,8 +117,10 @@ class RenderTests(unittest.TestCase):
             {"issues": ("#123\n## New heading",)},
             {"related_prs": (("https://github.com/acme/project/issues/42", "Related"),)},
             {"related_prs": (("https://github.com/acme/project/pull/42", "\n"),)},
-            {"ui_change": True, "screenshots": (("Light", "/tmp/light.png"),)},
-            {"ui_change": True, "screenshots": (("Light", "https://example.org/a>b"),)},
+            {"media": (submit_pr.MediaAttachment("screenshot", "Light", "/tmp/light.png"),)},
+            {"media": (submit_pr.MediaAttachment("screenshot", "Light", "https://example.org/a>b"),)},
+            {"media": (submit_pr.MediaAttachment("video", "Recording", "http://example.org/demo.mp4"),)},
+            {"media": (submit_pr.MediaAttachment("video", "Recording", "https://example.org/demo\n"),)},
         )
         for overrides in cases:
             with self.subTest(overrides=overrides), self.assertRaises(submit_pr.SubmitPRError):
@@ -248,11 +250,12 @@ class WorkflowIntegrationTests(unittest.TestCase):
         fake = self.bin / "gh"
         fake.write_text(
             textwrap.dedent(
-                """\
+                r"""
                 #!/usr/bin/env python3
                 import json
                 import os
                 from pathlib import Path
+                import re
                 import sys
 
                 args = sys.argv[1:]
@@ -272,6 +275,8 @@ class WorkflowIntegrationTests(unittest.TestCase):
                     print(json.dumps(state["repos"][args[2].casefold()]))
                 elif args[:2] == ["pr", "list"]:
                     print(json.dumps([state["pr"]] if "pr" in state else []))
+                elif args[:3] == ["pr", "create", "--help"]:
+                    print("--attach file")
                 elif args[:2] == ["pr", "create"]:
                     base_repo = value("--repo")
                     head = value("--head")
@@ -282,6 +287,22 @@ class WorkflowIntegrationTests(unittest.TestCase):
                         branch = head
                         head_repo = base_repo
                     body = Path(value("--body-file")).read_text()
+                    attachments = [args[index + 1] for index, arg in enumerate(args) if arg == "--attach"]
+                    attachment_limit = state.get("attachment_limit", len(attachments))
+                    for index, attachment in enumerate(attachments[:attachment_limit], start=1):
+                        path, _, label = attachment.partition("#")
+                        asset = Path(path)
+                        assert asset.read_bytes()
+                        url = f"https://github.com/user-attachments/assets/uploaded-{index}"
+                        if asset.suffix in (".mp4", ".mov", ".webm"):
+                            assert not label and "#" not in attachment
+                            media = url
+                            if state.get("video_as_image"):
+                                media = f"![]({url})"
+                        else:
+                            assert label
+                            media = "![{}]({})".format(re.sub(r"([\\\[\]])", r"\\\1", label), url)
+                        body = body.rstrip() + "\n\n" + media
                     pr = {
                         "number": 42,
                         "title": value("--title"),
@@ -301,6 +322,9 @@ class WorkflowIntegrationTests(unittest.TestCase):
                     state["create_count"] = state.get("create_count", 0) + 1
                     state_path.write_text(json.dumps(state))
                     print(pr["url"])
+                    if len(attachments) > attachment_limit:
+                        print("simulated attachment upload failure", file=sys.stderr)
+                        raise SystemExit(1)
                 elif args[:2] == ["pr", "view"]:
                     state["pr"]["headRefOid"] = (
                         "0" * 40
@@ -313,7 +337,7 @@ class WorkflowIntegrationTests(unittest.TestCase):
                     print(f"unexpected fake gh command: {args}", file=sys.stderr)
                     raise SystemExit(2)
                 """
-            ),
+            ).lstrip(),
             encoding="utf-8",
         )
         fake.chmod(0o755)
@@ -835,6 +859,160 @@ class WorkflowIntegrationTests(unittest.TestCase):
         self.assertEqual(state["pr"]["body"], body)
         self.assertEqual(state["create_count"], 1)
 
+    def test_video_urls_render_a_github_player_or_an_external_link(self) -> None:
+        options = (
+            "--ui-change",
+            "--video", "Window movement", "https://github.com/user-attachments/assets/recording",
+            "--video", "External [recording]", "https://example.org/recording.mp4",
+        )
+        environment = self.environment()
+        preview = json.loads(run(self.command("plan", *options), cwd=self.repo, env=environment).stdout)
+        body = preview["body"]
+        self.assertTrue(body.endswith(
+            "## 验证附件 / Verification Media\n\nhttps://github.com/user-attachments/assets/recording\n\n"
+            r"[External \[recording\]](<https://example.org/recording.mp4>)" "\n",
+        ))
+        self.assertFalse(preview["needs_media"])
+        result = json.loads(run(self.command("apply", *options), cwd=self.repo, env=environment).stdout)
+        self.assertEqual(result["pr_verification"]["status"], "passed")
+        self.assertFalse(result["needs_media"])
+        self.assertEqual(json.loads(self.state_path.read_text())["pr"]["body"], body)
+
+    def test_local_media_upload_and_retry_preserve_type_and_order(self) -> None:
+        screenshot = self.root / "final state.PNG"
+        screenshot.write_bytes(b"screenshot fixture")
+        video = self.root / "window motion.MP4"
+        video.write_bytes(b"recording fixture")
+        screenshot_file = ("--screenshot-file", "Final [state]", str(screenshot))
+        video_file = ("--video-file", "Window motion", str(video))
+        attachment = "https://github.com/user-attachments/assets/uploaded-"
+        environment = self.environment()
+        initial_state = self.state_path.read_text()
+        cases = (
+            ("screenshots", screenshot_file, ("screenshot",), rf"![Final \[state\]]({attachment}1)"),
+            ("video", video_file, ("video",), f"{attachment}1"),
+            (
+                "mixed",
+                (*video_file, *screenshot_file),
+                ("video", "screenshot"),
+                f"{attachment}1\n\n" rf"![Final \[state\]]({attachment}2)",
+            ),
+        )
+        for name, files, kinds, expected_media in cases:
+            with self.subTest(name=name):
+                self.state_path.write_text(initial_state)
+                options = ("--ui-change", *files)
+                plan = json.loads(run(self.command("plan", *options), cwd=self.repo, env=environment).stdout)
+                self.assertEqual([item["kind"] for item in plan["pending_media"]], list(kinds))
+                self.assertTrue(plan["needs_media"])
+                self.assertNotIn(str(self.root), plan["body"])
+                for action in ("created", "reused"):
+                    result = json.loads(run(self.command("apply", *options), cwd=self.repo, env=environment).stdout)
+                    self.assertEqual(result["pr_action"], action)
+                    self.assertEqual(result["pr_verification"]["status"], "passed")
+                    self.assertEqual(result["missing_media"], [])
+                    self.assertEqual([item["kind"] for item in result["uploaded_media"]], list(kinds))
+                    self.assertFalse(result["needs_media"])
+                    if "screenshot" in kinds:
+                        self.assertEqual(result["missing_screenshots"], [])
+                        self.assertEqual(result["uploaded_screenshots"], [
+                            {"label": "Final [state]", "url": f"{attachment}{kinds.index('screenshot') + 1}"},
+                        ])
+                state = json.loads(self.state_path.read_text())
+                self.assertEqual(state["create_count"], 1)
+                self.assertTrue(state["pr"]["body"].endswith(f"\n\n{expected_media}"))
+                self.assertNotIn(str(self.root), state["pr"]["body"])
+                receipt_path = self.root / "media-receipt.json"
+                receipt_path.write_text(json.dumps(result))
+                verify = [
+                    "--apply-receipt", str(receipt_path), "--verify-pr", str(result["pr_number"]), "--ui-change",
+                ]
+                for item in result["uploaded_media"]:
+                    verify.extend((f"--{item['kind']}", item["label"], item["url"]))
+                readback = json.loads(run(self.command("plan", *verify), cwd=self.repo, env=environment).stdout)
+                self.assertEqual(readback["pr_verification"], result["pr_verification"])
+
+    def test_video_file_rejects_image_markdown_in_create_readback(self) -> None:
+        video = self.root / "movement.mov"
+        video.write_bytes(b"recording fixture")
+        state = json.loads(self.state_path.read_text())
+        state["video_as_image"] = True
+        self.state_path.write_text(json.dumps(state))
+        result = subprocess.run(
+            self.command("apply", "--video-file", "Motion", str(video)),
+            cwd=self.repo, env=self.environment(), capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected GitHub video attachment", result.stderr)
+        self.assertEqual(json.loads(self.state_path.read_text())["create_count"], 1)
+
+    def test_partial_mixed_upload_reuses_player_and_verifies_repaired_body(self) -> None:
+        video = self.root / "window.webm"
+        video.write_bytes(b"recording fixture")
+        screenshot = self.root / "final.png"
+        screenshot.write_bytes(b"screenshot fixture")
+        state = json.loads(self.state_path.read_text())
+        state["attachment_limit"] = 1
+        self.state_path.write_text(json.dumps(state))
+
+        environment = self.environment()
+        pending = ("--ui-change", "--media-incomplete")
+        source = ("--screenshot", "Before", "https://github.com/user-attachments/assets/before")
+        files = ("--video-file", "Motion", str(video), "--screenshot-file", "After", str(screenshot))
+        result = json.loads(run(self.command("apply", *pending, *source, *files), cwd=self.repo, env=environment).stdout)
+        url = "https://github.com/user-attachments/assets/uploaded-1"
+        self.assertEqual(result["uploaded_media"], [{"kind": "video", "label": "Motion", "url": url}])
+        self.assertEqual(result["missing_media"], [{"kind": "screenshot", "label": "After"}])
+        self.assertIn("simulated attachment upload failure", result["attachment_warning"])
+        self.assertTrue(result["needs_media"])
+
+        retry = json.loads(run(self.command("apply", *pending, *source, *files), cwd=self.repo, env=environment).stdout)
+        self.assertEqual(retry["pr_action"], "reused")
+        self.assertEqual(retry["uploaded_media"], result["uploaded_media"])
+        self.assertEqual(retry["missing_media"], result["missing_media"])
+
+        receipt_path = self.root / "apply-receipt.json"
+        receipt_path.write_text(json.dumps(result))
+        receipt = ("--apply-receipt", str(receipt_path))
+        verify = (*receipt, "--verify-pr", str(result["pr_number"]))
+        previous = (*pending, *source, "--video", "Motion", url)
+        old_body = json.loads(self.state_path.read_text())["pr"]["body"]
+        self.assertTrue(old_body.endswith(f"\n\n{submit_pr.UI_MEDIA_NOTICE}\n\n{url}"))
+        run(self.command("plan", *verify, *previous), cwd=self.repo, env=environment)
+
+        ready = (
+            "--ui-change", *source, "--video", "Motion", url,
+            "--screenshot", "After", "https://github.com/user-attachments/assets/after",
+        )
+        changed_context = subprocess.run(
+            self.command("plan", *receipt, *ready, context="Changed existing body"),
+            cwd=self.repo, env=environment, capture_output=True, text=True,
+        )
+        self.assertNotEqual(changed_context.returncode, 0)
+        self.assertIn("non-media PR body differs", changed_context.stderr)
+
+        plan = json.loads(run(self.command("plan", *receipt, *ready), cwd=self.repo, env=environment).stdout)
+        self.assertTrue(plan["body"].endswith(
+            f"\n\n{url}\n\n![After](<https://github.com/user-attachments/assets/after>)\n",
+        ))
+        state = json.loads(self.state_path.read_text())
+        state["pr"]["body"] = plan["body"]
+        self.state_path.write_text(json.dumps(state))
+        final = json.loads(run(self.command("plan", *verify, *ready), cwd=self.repo, env=environment).stdout)
+        self.assertEqual(final["pr_verification"]["status"], "passed")
+        self.assertFalse(final["needs_media"])
+
+        state = json.loads(self.state_path.read_text())
+        state["pr"]["body"] += "\nConcurrent edit"
+        self.state_path.write_text(json.dumps(state))
+        drift = subprocess.run(
+            self.command("plan", *verify, *ready),
+            cwd=self.repo, env=environment, capture_output=True, text=True,
+        )
+        self.assertNotEqual(drift.returncode, 0)
+        self.assertIn("body differs", drift.stderr)
+        self.assertEqual(json.loads(self.state_path.read_text())["create_count"], 1)
+
     def test_post_upload_readback_is_exact_and_retries_without_writes(self) -> None:
         environment = self.environment()
         pending = ("--ui-change",)
@@ -843,7 +1021,11 @@ class WorkflowIntegrationTests(unittest.TestCase):
         self.assertTrue(initial["needs_screenshots"])
 
         receipt_path = self.root / "apply-receipt.json"
-        receipt_path.write_text(json.dumps(initial), encoding="utf-8")
+        legacy_receipt = {
+            key: value for key, value in initial.items()
+            if key not in {"use_media_heading", "non_media_sha256", "needs_media"}
+        }
+        receipt_path.write_text(json.dumps(legacy_receipt), encoding="utf-8")
         verify = self.command(
             "plan", "--apply-receipt", str(receipt_path), "--verify-pr", str(initial["pr_number"]), *ready,
         )
@@ -856,7 +1038,7 @@ class WorkflowIntegrationTests(unittest.TestCase):
         old_body = state["pr"]["body"]
         state["pr"]["body"] = old_body.replace(
             submit_pr.UI_SCREENSHOT_NOTICE,
-            "![Light](<https://github.com/user-attachments/assets/light>)",
+            "![Light](https://github.com/user-attachments/assets/light)",
         )
         state["gh_calls"] = []
         self.state_path.write_text(json.dumps(state))
