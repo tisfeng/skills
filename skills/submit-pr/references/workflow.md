@@ -165,20 +165,25 @@ API、产品名和检查名等技术标识保留原文。
 ### 预览与新建
 
 - UI 修改传 `--ui-change`。已有 HTTPS URL 时传 `--screenshot '描述' URL` 或 `--video '描述' URL`。
-  图片渲染为带替代文本的 Markdown 图像。GitHub 视频附件 URL 独占一个段落，显示内嵌播放器。
-  视频说明可在 Verification 写明。其他 HTTPS 视频 URL 渲染为带说明的可点击链接，交付时须
-  核对目标读者能打开并播放。需要内嵌播放器时先上传操作者有权分享且已脱敏的视频文件。
+  图片渲染为带替代文本的 Markdown 图像。GitHub 视频附件 URL 独占一个段落，显示内嵌播放器，
+  不显示描述文本（`--video-file` 的描述用于预览 `pending_media` 与回执识别），视频说明可在 Verification 写明。
+  其他 HTTPS 视频 URL 渲染为带说明的可点击链接，交付时须核对目标读者能打开并播放。需要内嵌
+  播放器时先上传操作者有权分享且已脱敏的视频文件。
 - 本地文件传 `--screenshot-file '描述' PATH` 或 `--video-file '描述' PATH`，同类文件的描述各不相同。
   视频支持 MP4、MOV 和 WebM，优先使用兼容性较好的 H.264 MP4。四个选项都可以重复。只读
   `plan` 内嵌已有 URL，并在 `pending_media` 列出待上传文件的类型和描述，供预览说明用途。
 - 显式缺少截图或录屏时传 `--media-incomplete`。已有截图调用可继续用 `--screenshots-incomplete`。
-  无附件的 UI 修改自动显示提示，无需因此改成 Draft。指定本地文件供 `apply` 上传时，仅在仍有
-  本次上传未涵盖的缺口时显式传入补传标记。
+  仅传 `--ui-change` 默认保留 `截图 / Screenshots` 标题与提示；计划后续补传录屏或混合附件时，
+  首次交付应同时传入 `--media-incomplete`。无附件的 UI 修改自动显示提示，无需因此改成 Draft。
+  指定本地文件供 `apply` 上传时，仅在仍有本次上传未涵盖的缺口时显式传入补传标记。
 - 获准交付后，可用 [GitHub 网页附件编辑器](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
   上传脱敏文件，将取得的 URL 交给 helper 渲染并创建 PR。文件也可交给 `apply`，helper 仅在新建 PR
   时使用 [GitHub CLI 的 `gh pr create --attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)
-  上传。图片传替代文本，视频只传文件路径。上传成功的条目按文件参数顺序追加在已有 URL 后，
-  helper 按顺序检查附件类型与正文格式。复用已有 PR 时，缺口按下面的补传流程处理。
+  上传。图片传替代文本，视频只传文件路径。该方式要求文件非空且操作者对 base repository 具备写权限
+  （`ADMIN`/`MAINTAIN`/`WRITE`；GitHub App 凭据若无法返回权限则交由上传端点判定），并受 GitHub 文件大小限制（图片 10 MB；视频免费计划 10 MB、付费
+  计划 100 MB）；无 base 仓库写权限（如跨 fork 贡献）时应在网页编辑器上传后传入 URL。上传成功的
+  条目按文件参数顺序追加在已有 URL 后，helper 按顺序检查附件类型与正文格式。复用已有 PR 时，缺口
+  按下面的补传流程处理。
 
 ### 补传与复验
 
@@ -202,8 +207,10 @@ API、产品名和检查名等技术标识保留原文。
 CLI 部分上传成功时，即使命令返回非零，helper 也会核对返回 URL 对应的 PR，并在回执中列出实际
 发布的附件与缺失项。按原 URL 参数、`uploaded_media` 的顺序恢复旧正文，依 `kind` 分别使用
 `--screenshot` 与 `--video`，再按 `missing_media` 补齐。复验旧正文时保留当时的补传标记，准备
-新正文时再按剩余缺口调整。PR 尚未编辑时，原样重试可复用已有 PR，无需再次上传已成功的附件。
-后续正文编辑后，使用原始回执复验。
+新正文时再按剩余缺口调整。PR 尚未编辑时，原样重试可复用已有 PR，无需再次上传已成功的附件；
+该重试要求文件内容、顺序和参数与首次一致（复用时视频仅按位置匹配 URL，并附带 `reused_video_notice`
+提醒核对），向已有 PR 新增或替换视频须走上面的 `plan --apply-receipt` 补传流程而非重跑
+`apply --video-file`。后续正文编辑后，使用原始回执复验。
 
 ## GitHub 写入
 
@@ -269,7 +276,8 @@ helper 向 stdout 输出 JSON。apply 结果包含：
 - `pr_verification`：最终验证状态、PR state/title、正文 SHA-256 和远程 head SHA
 - `non_media_sha256`：附件章节之前的原始正文摘要，含章节标题，用于补传计划与复验
 - 使用本地文件参数时返回 `uploaded_media`（类型、描述与 URL）和 `missing_media`（类型与描述）。
-  CLI 返回非零且带错误说明时附上 `attachment_warning`。
+  CLI 返回非零且带错误说明时附上 `attachment_warning`。复用已有 PR 且按位置匹配到视频 URL 时，
+  附上 `reused_video_notice` 提醒核对是否与目标录屏一致。
 - 兼容字段 `non_screenshot_sha256` 和 `needs_screenshots` 分别沿用 `non_media_sha256` 和
   `needs_media` 的值。使用 `--screenshot-file` 时，`uploaded_screenshots` 与 `missing_screenshots`
   仍按原有格式报告图片。
@@ -280,8 +288,9 @@ helper 向 stdout 输出 JSON。apply 结果包含：
 常规 plan 结果包含 `current_branch`；detached checkout 为 `null`。`planned_branch_action` 使用
 `would-create`、`would-update`、`would-reuse` 或 `current`，且不会执行对应 Git 写入。
 `plan --apply-receipt <file>` 使用成功的 apply JSON 回执渲染后续正文，返回冻结的 PR 身份、head SHA
-和预期正文。追加 `--verify-pr <number>` 时，只读核对回执中的 PR 并返回 `pr_verification`。
-这两种用法均无需重新发现拓扑或检查当前 checkout 的 head 或缓存的 base。
+和预期正文；其中的 `needs_media` 仅反映本次传入参数渲染出的正文是否需要提示，交付是否齐全仍以
+原始回执的 `missing_media` 和实际补传结果为准。追加 `--verify-pr <number>` 时，只读核对回执中的
+PR 并返回 `pr_verification`。这两种用法均无需重新发现拓扑或检查当前 checkout 的 head 或缓存的 base。
 补传需要含正文前缀摘要的回执，旧回执的 `non_screenshot_sha256` 仍可使用。
 
 调用 Agent 应直接使用成功 JSON 生成最终回执，不再为相同字段读取完整 PR 正文。只有 helper 返回

@@ -274,7 +274,43 @@ class WorkflowIntegrationTests(unittest.TestCase):
                     state_path.write_text(json.dumps(state))
                     print(json.dumps(state["repos"][args[2].casefold()]))
                 elif args[:2] == ["pr", "list"]:
-                    print(json.dumps([state["pr"]] if "pr" in state else []))
+                    head = value("--head")
+                    base = value("--base")
+                    pr = state.get("pr")
+                    matches = (
+                        pr is not None
+                        and ":" not in head
+                        and pr["state"] == "OPEN"
+                        and pr["baseRefName"] == base
+                        and pr["headRefName"] == head
+                    )
+                    print(json.dumps([pr] if matches else []))
+                elif args[:3] == ["api", "-X", "GET"]:
+                    endpoint = args[3]
+                    fields = dict(args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-f")
+                    pr = state.get("pr")
+                    base_repo_from_pr = (
+                        pr["url"].removeprefix("https://github.com/").rsplit("/pull/", 1)[0]
+                        if pr else ""
+                    )
+                    pr_head = f"{pr['headRepositoryOwner']['login']}:{pr['headRefName']}" if pr else ""
+                    matches = (
+                        pr is not None
+                        and endpoint == f"repos/{base_repo_from_pr}/pulls"
+                        and fields.get("state") == "open"
+                        and fields.get("base") == pr["baseRefName"]
+                        and fields.get("head") == pr_head
+                    )
+                    print(json.dumps([
+                        {
+                            "number": pr["number"],
+                            "head": {
+                                "repo": {
+                                    "full_name": f"{pr['headRepositoryOwner']['login']}/{pr['headRepository']['name']}",
+                                },
+                            },
+                        }
+                    ] if matches else []))
                 elif args[:3] == ["pr", "create", "--help"]:
                     print("--attach file")
                 elif args[:2] == ["pr", "create"]:
@@ -913,6 +949,10 @@ class WorkflowIntegrationTests(unittest.TestCase):
                     self.assertEqual(result["missing_media"], [])
                     self.assertEqual([item["kind"] for item in result["uploaded_media"]], list(kinds))
                     self.assertFalse(result["needs_media"])
+                    if action == "reused" and "video" in kinds:
+                        self.assertIn("reused_video_notice", result)
+                    else:
+                        self.assertNotIn("reused_video_notice", result)
                     if "screenshot" in kinds:
                         self.assertEqual(result["missing_screenshots"], [])
                         self.assertEqual(result["uploaded_screenshots"], [
@@ -1033,13 +1073,14 @@ class WorkflowIntegrationTests(unittest.TestCase):
         self.assertNotEqual(premature.returncode, 0)
         self.assertIn("body differs", premature.stderr)
 
-        # Simulate the Agent's screenshot-only edit after obtaining an attachment URL.
+        # Simulate the Agent's screenshot-only edit after obtaining an attachment URL,
+        # including CRLF line endings returned after a GitHub web editor save.
         state = json.loads(self.state_path.read_text())
         old_body = state["pr"]["body"]
         state["pr"]["body"] = old_body.replace(
             submit_pr.UI_SCREENSHOT_NOTICE,
             "![Light](https://github.com/user-attachments/assets/light)",
-        )
+        ).replace("\n", "\r\n")
         state["gh_calls"] = []
         self.state_path.write_text(json.dumps(state))
         fetch_head = self.repo / ".git" / "FETCH_HEAD"
@@ -1049,6 +1090,18 @@ class WorkflowIntegrationTests(unittest.TestCase):
             self.assertEqual(result["pr_verification"]["status"], "passed")
             self.assertEqual(result["pr_url"], initial["pr_url"])
             self.assertFalse(result["needs_screenshots"])
+        with_video = (
+            *ready,
+            "--video", "Walkthrough", "https://github.com/user-attachments/assets/walkthrough",
+        )
+        video_plan = json.loads(
+            run(
+                self.command("plan", "--apply-receipt", str(receipt_path), *with_video),
+                cwd=self.repo, env=environment,
+            ).stdout
+        )
+        self.assertIn("## 截图 / Screenshots\n", video_plan["body"])
+        self.assertTrue(video_plan["body"].endswith("https://github.com/user-attachments/assets/walkthrough\n"))
         state_after = json.loads(self.state_path.read_text())
         self.assertEqual(state_after["pr"]["body"], state["pr"]["body"])
         self.assertEqual(state_after["create_count"], 1)
@@ -1057,6 +1110,66 @@ class WorkflowIntegrationTests(unittest.TestCase):
             {tuple(call[:2]) for call in state_after["gh_calls"]},
             {("pr", "view")},
         )
+
+    def test_screenshot_file_pr_fast_forwards_when_reused_with_screenshot_url(self) -> None:
+        screenshot = self.root / "initial.png"
+        screenshot.write_bytes(b"screenshot fixture")
+        created = json.loads(
+            run(
+                self.command("apply", "--ui-change", "--screenshot-file", "Initial", str(screenshot)),
+                cwd=self.repo, env=self.environment(),
+            ).stdout
+        )
+        uploaded_url = created["uploaded_media"][0]["url"]
+
+        (self.repo / "follow-up.txt").write_text("follow-up\n", encoding="utf-8")
+        run(["git", "add", "follow-up.txt"], cwd=self.repo)
+        run(
+            ["git", "-c", "commit.gpgsign=false", "commit", "-m", "fix(cli): update branch"],
+            cwd=self.repo,
+        )
+        self.head_sha = run(["git", "rev-parse", "HEAD"], cwd=self.repo).stdout.strip()
+
+        reused = json.loads(
+            run(
+                self.command("apply", "--ui-change", "--screenshot", "Initial", uploaded_url),
+                cwd=self.repo, env=self.environment(),
+            ).stdout
+        )
+        self.assertEqual(reused["push_action"], "updated")
+        self.assertEqual(reused["pr_action"], "reused")
+        self.assertEqual(reused["pr_verification"]["head_sha"], self.head_sha)
+        self.assertEqual(json.loads(self.state_path.read_text())["create_count"], 1)
+
+    def test_apply_blocks_attachment_upload_before_push_on_read_only_base_or_empty_file(self) -> None:
+        video = self.root / "demo.mp4"
+        video.write_bytes(b"recording fixture")
+        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        state["repos"]["acme/project"]["viewerPermission"] = "READ"
+        self.state_path.write_text(json.dumps(state), encoding="utf-8")
+
+        read_only = subprocess.run(
+            self.command("apply", "--video-file", "Demo", str(video)),
+            cwd=self.repo, env=self.environment(), check=False, capture_output=True, text=True,
+        )
+        self.assertNotEqual(read_only.returncode, 0)
+        self.assertIn("write access", read_only.stderr)
+        self.assertNotIn("pr", json.loads(self.state_path.read_text(encoding="utf-8")))
+        remote_refs = run(["git", "--git-dir", str(self.base_remote), "show-ref"], cwd=self.root).stdout
+        self.assertNotIn("refs/heads/feat/deterministic-pr-submission", remote_refs)
+
+        self.write_state()
+        empty_video = self.root / "empty.mp4"
+        empty_video.write_bytes(b"")
+        empty_result = subprocess.run(
+            self.command("apply", "--video-file", "Empty", str(empty_video)),
+            cwd=self.repo, env=self.environment(), check=False, capture_output=True, text=True,
+        )
+        self.assertNotEqual(empty_result.returncode, 0)
+        self.assertIn("empty", empty_result.stderr)
+        self.assertNotIn("pr", json.loads(self.state_path.read_text(encoding="utf-8")))
+        remote_refs = run(["git", "--git-dir", str(self.base_remote), "show-ref"], cwd=self.root).stdout
+        self.assertNotIn("refs/heads/feat/deterministic-pr-submission", remote_refs)
 
     def test_detached_apply_creates_branch_without_attaching_checkout(self) -> None:
         run(["git", "checkout", "--detach", self.head_sha], cwd=self.repo)
@@ -1218,6 +1331,19 @@ class WorkflowIntegrationTests(unittest.TestCase):
             cwd=self.root,
         ).stdout.strip()
         self.assertEqual(remote_head, self.head_sha)
+
+        state["gh_calls"] = []
+        self.state_path.write_text(json.dumps(state), encoding="utf-8")
+        reused = json.loads(
+            run(self.command("apply"), cwd=self.repo, env=self.environment()).stdout
+        )
+        state_after = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertEqual(reused["pr_action"], "reused")
+        self.assertEqual(state_after["create_count"], 1)
+        self.assertEqual(
+            [tuple(call[:2]) for call in state_after["gh_calls"] if tuple(call[:2]) in {("api", "-X"), ("pr", "view")}],
+            [("api", "-X"), ("pr", "view"), ("pr", "view")],
+        )
 
     def test_apply_rejects_multiple_push_urls_before_remote_writes(self) -> None:
         run(

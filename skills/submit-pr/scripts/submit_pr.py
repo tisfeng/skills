@@ -68,6 +68,7 @@ TITLE_PATTERN = re.compile(
     rf"^(?:{CONVENTIONAL_TYPES})(?:\([a-z0-9][a-z0-9._/-]*\))?!?:\s+\S.*$"
 )
 MINIMUM_PYTHON = (3, 10)
+UPLOAD_PERMISSIONS = {"ADMIN", "MAINTAIN", "WRITE"}
 
 
 class SubmitPRError(RuntimeError):
@@ -164,6 +165,7 @@ class RepositoryInfo:
     default_branch: str
     is_fork: bool
     parent: str | None
+    viewer_permission: str | None = None
 
     @property
     def root(self) -> str:
@@ -179,6 +181,7 @@ class RepositoryContext:
     head_remote: str
     default_branch: str
     current_branch: str | None
+    base_viewer_permission: str | None = None
 
     @property
     def cross_repository(self) -> bool:
@@ -295,7 +298,7 @@ def github_repository_info(repo_root: Path, repository: str) -> RepositoryInfo:
             "view",
             repository,
             "--json",
-            "nameWithOwner,defaultBranchRef,isFork,parent",
+            "nameWithOwner,defaultBranchRef,isFork,parent,viewerPermission",
         ],
         cwd=repo_root,
     )
@@ -310,6 +313,7 @@ def github_repository_info(repo_root: Path, repository: str) -> RepositoryInfo:
         if isinstance(parent_payload, dict)
         else None
     )
+    viewer_permission = payload.get("viewerPermission")
     if not isinstance(canonical, str) or not isinstance(default_branch, str):
         raise SubmitPRError(f"cannot resolve GitHub repository metadata: {repository}")
     return RepositoryInfo(
@@ -317,6 +321,7 @@ def github_repository_info(repo_root: Path, repository: str) -> RepositoryInfo:
         default_branch,
         bool(payload.get("isFork")),
         parent if isinstance(parent, str) else None,
+        viewer_permission if isinstance(viewer_permission, str) and viewer_permission else None,
     )
 
 
@@ -450,6 +455,7 @@ def resolve_repository_context(
         head_remote,
         base_info.default_branch,
         current,
+        base_info.viewer_permission,
     )
 
 
@@ -1048,7 +1054,54 @@ def list_open_prs(
     repository: str,
     base: str,
     head_query: str,
+    *,
+    is_cross_repository: bool = False,
+    head_repository: str | None = None,
 ) -> list[dict[str, Any]]:
+    if is_cross_repository:
+        payload = run_json(
+            [
+                "gh",
+                "api",
+                "-X",
+                "GET",
+                f"repos/{repository}/pulls",
+                "-f",
+                "state=open",
+                "-f",
+                f"base={base}",
+                "-f",
+                f"head={head_query}",
+                "-f",
+                "per_page=100",
+            ],
+            cwd=repo_root,
+        )
+        if not isinstance(payload, list) or not all(
+            isinstance(item, dict) for item in payload
+        ):
+            raise SubmitPRError("gh api returned an unexpected pull request payload")
+        if head_repository is not None:
+            filtered = []
+            for item in payload:
+                head = item.get("head")
+                repo = head.get("repo") if isinstance(head, dict) else None
+                full_name = repo.get("full_name") if isinstance(repo, dict) else None
+                if isinstance(full_name, str) and full_name.casefold() != head_repository.casefold():
+                    continue
+                filtered.append(item)
+            payload = filtered
+        if not payload:
+            return []
+        if len(payload) > 1:
+            raise SubmitPRError("multiple open PRs exist for the same head/base")
+        number = payload[0].get("number")
+        if type(number) is not int or number < 1:
+            raise SubmitPRError("gh api returned an invalid pull request number")
+        pr = view_pr(repo_root, repository, str(number))
+        if pr.get("number") != number:
+            raise SubmitPRError("gh pr view returned a different PR than gh api")
+        return [pr]
     payload = run_json(
         [
             "gh",
@@ -1159,18 +1212,40 @@ def validate_media_file_options(files: Sequence[MediaAttachment], issue_policy: 
         raise SubmitPRError("attachment file labels must be distinct within each media type")
 
 
-def validate_creation_attachments(repo_root: Path, files: Sequence[MediaAttachment]) -> None:
+def validate_creation_attachments(
+    repo_root: Path,
+    files: Sequence[MediaAttachment],
+    *,
+    viewer_permission: str | None = None,
+) -> None:
+    if viewer_permission is not None and viewer_permission not in UPLOAD_PERMISSIONS:
+        raise SubmitPRError(
+            f"gh pr create --attach requires write access to the base repository "
+            f"(detected viewerPermission={viewer_permission}); "
+            "upload the attachments on GitHub and pass their URLs"
+        )
     if len({Path(item.source).resolve() for item in files}) != len(files):
         raise SubmitPRError("the same file cannot be attached twice")
     for item in files:
-        if not Path(item.source).is_file():
+        path = Path(item.source)
+        if not path.is_file():
             raise SubmitPRError(f"{item.kind} file is not accessible: {item.source}")
+        try:
+            size = path.stat().st_size
+        except OSError as error:
+            raise SubmitPRError(f"{item.kind} file is not accessible: {item.source}") from error
+        if size <= 0:
+            raise SubmitPRError(f"{item.kind} file is empty: {item.source}")
     help_text = run_command(["gh", "pr", "create", "--help"], cwd=repo_root).stdout
     if "--attach" not in help_text:
         raise SubmitPRError(
             "this GitHub CLI does not support gh pr create --attach; "
             "upgrade gh or upload the attachments in GitHub and pass their URLs"
         )
+
+
+def normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n")
 
 
 def read_creation_attachments(
@@ -1181,10 +1256,13 @@ def read_creation_attachments(
 ) -> list[dict[str, str]]:
     """Match the ordered suffix since GitHub CLI stops at the first failed upload."""
     body = pr.get("body")
-    prefix = upload_body.rstrip() + "\n\n"
-    if not isinstance(body, str) or not body.startswith(prefix):
+    prefix = normalize_newlines(upload_body).rstrip() + "\n\n"
+    if not isinstance(body, str):
         raise SubmitPRError("PR body differs from the planned body for attachment creation")
-    paragraphs = body[len(prefix):].rstrip().split("\n\n")
+    normalized_body = normalize_newlines(body)
+    if not normalized_body.startswith(prefix):
+        raise SubmitPRError("PR body differs from the planned body for attachment creation")
+    paragraphs = normalized_body[len(prefix):].rstrip().split("\n\n")
     if len(paragraphs) > len(files):
         raise SubmitPRError("PR body contains more attachments than requested")
     urls = {item.source for item in content.media}
@@ -1210,8 +1288,11 @@ def create_pr(
     body: str,
     files: Sequence[MediaAttachment],
 ) -> tuple[str, str]:
-    with tempfile.TemporaryDirectory(prefix="submit-pr-") as directory:
-        body_file = Path(directory) / "body.md"
+    with (
+        tempfile.TemporaryDirectory(prefix="submit-pr-body-") as body_dir,
+        tempfile.TemporaryDirectory(prefix="submit-pr-attachments-") as attach_dir,
+    ):
+        body_file = Path(body_dir) / "body.md"
         body_file.write_text(body, encoding="utf-8")
         command = [
             "gh",
@@ -1232,8 +1313,8 @@ def create_pr(
             command.append("--draft")
         for index, item in enumerate(files, start=1):
             path = Path(item.source)
-            # Keep original file paths out of Markdown's attachment rewrite scope.
-            staged_file = Path(directory) / f"attachment-{index}{path.suffix.lower()}"
+            # Keep staged attachments outside body_dir so Markdown rewriting never matches them.
+            staged_file = Path(attach_dir) / f"attachment-{index}{path.suffix.lower()}"
             try:
                 shutil.copyfile(path, staged_file)
             except OSError as error:
@@ -1301,7 +1382,10 @@ def verify_pr(
                 f"{field}: expected {expected_value!r}, got {pr.get(field)!r}"
             )
     actual_body = pr.get("body")
-    if not isinstance(actual_body, str) or actual_body.rstrip() != plan["body"].rstrip():
+    if (
+        not isinstance(actual_body, str)
+        or normalize_newlines(actual_body).rstrip() != normalize_newlines(plan["body"]).rstrip()
+    ):
         mismatches.append("body differs from the generated PR body")
     if plan["issue_policy"] == "forbid" and pr.get("closingIssuesReferences") != []:
         mismatches.append("closingIssuesReferences is missing or not empty")
@@ -1339,6 +1423,8 @@ def pr_verification_receipt(pr: dict[str, Any]) -> dict[str, Any]:
 
 def normalize_cli_media_body(body: str, prefix: str, original_notice: str | None) -> str:
     """Accept equivalent image markup and the original CLI notice placement."""
+    body = normalize_newlines(body)
+    prefix = normalize_newlines(prefix)
     if not body.startswith(prefix):
         return body
     media = re.sub(
@@ -1443,7 +1529,7 @@ def plan_from_apply_receipt(
             original_notice = None
             if hashlib.sha256(body.encode("utf-8")).hexdigest() == verification.get("body_sha256"):
                 original_notice = UI_MEDIA_NOTICE if content.use_media_heading else UI_SCREENSHOT_NOTICE
-            if normalize_cli_media_body(body, body_prefix, original_notice).rstrip() == plan["body"].rstrip():
+            if normalize_cli_media_body(body, body_prefix, original_notice).rstrip() == normalize_newlines(plan["body"]).rstrip():
                 expected = {**plan, "body": body}
         verify_pr(pr, expected)
         plan["pr_verification"] = pr_verification_receipt(pr)
@@ -1541,6 +1627,8 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
             plan["repository"],
             plan["base"],
             plan["head_query"],
+            is_cross_repository=plan["is_cross_repository"],
+            head_repository=plan["head_repository"],
         )
     if len(open_prs) > 1:
         raise SubmitPRError("multiple open PRs exist for the same head/base")
@@ -1549,16 +1637,26 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
         prefix, media = render_pr_body_parts(content, attach_on_create=True)
         upload_body = (prefix + media).rstrip() + "\n"
         if not open_prs:
-            validate_creation_attachments(repo_root, files)
+            validate_creation_attachments(
+                repo_root,
+                files,
+                viewer_permission=context.base_viewer_permission,
+            )
     if open_prs:
         with measure_phase(timings_ms, "existing_pr_validation"):
+            existing_body = open_prs[0].get("body")
             if files:
-                existing_body = open_prs[0].get("body")
                 body_without_files = render_pr_body(replace(content, media_files=()))
-                if not isinstance(existing_body, str) or existing_body.rstrip() not in (
-                    plan["body"].rstrip(), body_without_files.rstrip(),
+                if not isinstance(existing_body, str) or normalize_newlines(existing_body).rstrip() not in (
+                    normalize_newlines(plan["body"]).rstrip(),
+                    normalize_newlines(body_without_files).rstrip(),
                 ):
                     uploaded = read_creation_attachments(open_prs[0], upload_body, files, content)
+                plan["body"] = existing_body
+            elif isinstance(existing_body, str) and (
+                normalize_cli_media_body(existing_body, plan["body_prefix"], None).rstrip()
+                == normalize_newlines(plan["body"]).rstrip()
+            ):
                 plan["body"] = existing_body
             verify_pr(open_prs[0], plan, require_head_sha=bool(files))
     with measure_phase(timings_ms, "local_branch"):
@@ -1638,6 +1736,12 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
             ]
         if attachment_warning:
             result["attachment_warning"] = attachment_warning
+        if pr_action == "reused" and any(item["kind"] == "video" for item in uploaded):
+            result["reused_video_notice"] = (
+                "existing GitHub video URLs were matched by position only; "
+                "confirm they match the intended recordings, and use the follow-up "
+                "receipt workflow to add or replace videos on an existing PR"
+            )
     return result
 
 
