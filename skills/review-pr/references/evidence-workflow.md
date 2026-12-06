@@ -107,6 +107,26 @@ python3 "<review-skill-dir>/scripts/collect_review_snapshot.py" \
 用户要求，不 `--watch`。空白错误使用
 `git diff --check <frozen-merge-base> <remote-head-sha>` 检查历史 patch。
 
+需要证明修复效果或回归风险时，执行同条件**修前/修后对照验证**（同一复现场景、输入与环境，
+结果严格绑定真实 SHA）：
+
+- **归因 PR 引入的变化**：对比 `frozen-merge-base` 与远程 PR head。
+- **评估合入目标分支的结果**：对比 `frozen-base` 与获准生成的集成候选；若在其上叠加 follow-up，
+  分别记录原集成候选与最终候选 SHA 及结果。
+- 行为、CLI 输出或 UI 变化在获准且可运行时，优先保留前后输出对照或对比截图；缺少目标平台、
+  无法本地复现或处于只读/`git_objects` 模式时，明确标为验证限制，不编造运行结果。
+- **运行时对照安全边界**：静态对比直接读取冻结 Git 对象（`git show`），不切换分支；运行时修前/
+  修后对照只能在干净且获准的环境中进行（如用户授权的隔离 worktree 或已有干净基线 worktree）。
+  严禁静默切换原 checkout，严禁将 `git_objects` 模式下本地领先提交的测试归属给远程 PR，
+  严禁在仓库工作树遗留临时验证脚本或产物，不运行有外部副作用的命令。
+- **基线既有红 CI 归因**：PR checks 失败时，分别判断“目标 `base` 是否也存在该失败”与“PR 分支相对
+  `merge-base` 是否引入该失败”。同条件复验显示 `merge-base` 通过、PR head 失败且证据定位到 PR
+  改动时，可标注“已确认由 PR 引入”（并单独说明目标 `base` 是否也失败）；仅当准确 `merge-base`（或
+  无分叉时的 `base`）上可比检查在匹配平台/触发条件下以相同根因失败时，方可标注“基线既有失败
+  （非本 PR 引入）”；若仅确认目标 `base` 存在同现象或同根因失败而未确认 `merge-base`，只能记录
+  “目标 base 也存在同类失败（PR 是否引入未确认）”；其余情况标注“归因未确认”。无论归因如何，
+  项目必需检查仍服从仓库合并规则，不能把红灯写成通过。
+
 对每个开放 thread 结合当前 head、diff、调用链和周边代码，判断为成立、部分成立、不成立、
 已过时/不适用，或需要产品决策。成立和部分成立项给出风险、具体修复和验证；否定项给出取代
 该担忧的当前证据；产品决策项给出推荐与取舍。
@@ -129,10 +149,11 @@ python3 "<review-pr-skill-dir>/scripts/review_snapshot.py" refresh \
 `unchanged: true` 表示本轮重新查询后可复用冻结证据。大快照按传输协议使用 previous
 snapshot 和 delta；`context_delta` 或 `threads_delta` 中的变化来源需要重新读取和判断。
 
-- head 变化：更新准备 checkout，使用真实 base 重新审查 diff，复核旧 finding 与新变更。
-- base 名称或 SHA 变化：重新冻结 base 和 merge-base；范围变化时检查增量并复核结论。
-- 标题、描述、issue 关联或已采用讨论变化：重新核对受影响的目标和验收判断。
+- head 变化：更新准备 checkout，使用真实 base 重新审查 diff，复核旧 finding、新变更与受影响的修前/修后对照。
+- base 名称或 SHA 变化：重新冻结 base 和 merge-base；范围变化时检查增量并复核结论及受影响的对照验证；即使 PR checks 未变，也复核既有红 CI 的基线归因。
+- 标题、描述、issue 关联或已采用讨论变化：重新核对受影响的目标、主张核查、价值判断和验收判断。
 - 新的 review、thread、reply、resolve/reopen/outdated 变化：阅读准确内容，更新对应评论条目。
+- 仅 checks 变化：更新 CI 状态与基线红 CI 归因判断，不重做未变的需求与 diff 审查。
 
 处理刷新中的新活动后再刷新一次。当最新取得的完整快照没有未检查项时交付，注明时间和 head。
 状态持续变化或读取失败时，报告已审查 SHA 和未覆盖活动，不声称已检查所有当前线程。

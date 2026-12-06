@@ -49,7 +49,8 @@ Optional BREAKING CHANGE: footer when applicable.
 ```
 
 每个语言区块末尾可以使用一个可选的 `References:` 尾段；双语提交有引用时，两个区块各列
-一份相同来源，便于按语言完整阅读。
+一份相同来源，便于按语言完整阅读。整条提交消息的最末尾还可以附加可选的全局
+`Co-authored-by` 尾段（详见下文 [共同作者](#共同作者co-authored-by)）。
 
 - 使用范围最窄且准确的 Angular `type(scope): subject`，标题不超过 80 个字符。
 - `type`、`scope` 和 `!` 在两个区块保持一致；冒号后的 subject 分别使用该区块的语言。
@@ -115,6 +116,49 @@ impact: Users no longer see the Tencent translation option; the notice does not 
 
 References:
 - Tencent Cloud retirement notice: https://cloud.tencent.com/announce/detail/2482
+```
+
+## 共同作者（Co-authored-by）
+
+在采纳他人问题定位、原型后另行实现（如 `review-pr` 建议的替代实现路径），或与多位作者共同完成
+同一提交时，可在整条提交消息的最末尾追加 `Co-authored-by` Git trailer。
+
+- 作为**整条提交消息最末尾的全局 trailer 块**：单语言提交放在英文区块及其 `BREAKING CHANGE:` /
+  `References:` 之后；双语提交放在末尾英文区块及其 `BREAKING CHANGE:` / `References:` 之后，
+  **不要**在两个语言区块里重复。
+- 块前恰好留一个空行，连续多条 `Co-authored-by:` 之间不留空行，每条独占一行。
+- 严格使用 `Co-authored-by: <Name> <<email>>`（精确大小写 `Co-authored-by:`，姓名不含 `<>` 或控制字符，标准 `local@domain` ASCII 邮箱，按邮箱忽略大小写去重）。
+- 邮箱与隐私边界：优先沿用作者在原 PR 提交中公开的 `Author` 名称与邮箱（含 GitHub
+  `users.noreply.github.com` 邮箱）；不得猜测或暴露未公开的私人邮箱，确认存在实质贡献且需署名时才添加。
+
+双语含引用与共同作者示例：
+
+```text
+fix(files): 原子写入后同步失效缓存哈希
+
+背景：连续写入文件时仅更新内容而未刷新版本号与缓存哈希，导致后续读取命中旧快照。
+
+变更：在原子写入提交前同步更新版本与内容哈希，并保留既有并发锁边界。
+
+影响：连续写读不再命中过期内容；沿用原 PR 作者定位的复现路径并保留其共同作者署名。
+
+References:
+- 原 PR 复现分析: https://github.com/example/project/pull/123
+
+----------------------------------------------------------------------
+
+fix(files): invalidate cached hash after atomic write
+
+context: Rapid consecutive writes updated file contents without refreshing the version or cached hash, causing subsequent reads to hit stale snapshots.
+
+change: Update the version and content hash before committing the atomic write while preserving existing concurrency locking.
+
+impact: Consecutive write-read sequences no longer hit stale content; retain co-author attribution for the original PR author's reproduction analysis.
+
+References:
+- Original PR reproduction analysis: https://github.com/example/project/pull/123
+
+Co-authored-by: Alice <12345678+alice@users.noreply.github.com>
 ```
 
 ## Type 指南

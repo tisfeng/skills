@@ -42,6 +42,16 @@ REFERENCES_HEADER_LIKE_PATTERN = re.compile(r"^[ \t]*references?[ \t]*:", re.I)
 REFERENCE_ITEM_PATTERN = re.compile(
     r"^- (?:(?P<label>\S(?:.*\S)?): )?(?P<url>https?://\S+)$"
 )
+CO_AUTHORED_BY_LIKE_PATTERN = re.compile(r"^[ \t]*co-authored-by[ \t]*:", re.I)
+CO_AUTHORED_BY_COLUMN0_PATTERN = re.compile(r"^co-authored-by[ \t]*:", re.I)
+CO_AUTHORED_BY_PATTERN = re.compile(
+    r"^Co-authored-by: (?P<name>[^\s<>\x00-\x1f\x7f-\x9f]"
+    r"(?:[^<>\r\n\x00-\x1f\x7f-\x9f]*[^\s<>\x00-\x1f\x7f-\x9f])?) "
+    r"<(?P<email>(?P<local>[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+    r"(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*)@"
+    r"(?P<domain>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+))>$"
+)
 HEADER_PATTERN = re.compile(
     r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()\s]+)\))?(?P<breaking>!)?: "
     r"(?P<subject>\S(?:.*\S)?)$"
@@ -174,6 +184,92 @@ def strip_and_validate_references(block: str) -> tuple[str, list[str]]:
         urls.append(url)
 
     return "\n".join(lines[: index - 1]), urls
+
+
+def find_co_author_start(lines: list[str]) -> int | None:
+    """Locate the earliest standalone or final-paragraph Co-authored-by block."""
+
+    last_non_empty = len(lines) - 1
+    while last_non_empty >= 0 and not lines[last_non_empty].strip():
+        last_non_empty -= 1
+    if last_non_empty < 0:
+        return None
+
+    final_paragraph_start = last_non_empty
+    while final_paragraph_start > 0 and lines[final_paragraph_start - 1].strip():
+        final_paragraph_start -= 1
+
+    in_paragraph = False
+    for index, line in enumerate(lines):
+        if not line.strip():
+            in_paragraph = False
+            continue
+        if not in_paragraph:
+            if CO_AUTHORED_BY_LIKE_PATTERN.match(line):
+                return index
+            in_paragraph = True
+        elif (
+            index >= final_paragraph_start
+            and all(
+                CO_AUTHORED_BY_COLUMN0_PATTERN.match(candidate)
+                for candidate in lines[index : last_non_empty + 1]
+            )
+        ):
+            return index
+    return None
+
+
+def validate_email_lengths(email: str, local: str, domain: str) -> bool:
+    """Enforce RFC 5321/1035 octet limits for ASCII email addresses."""
+
+    if len(email) > 254 or len(local) > 64 or len(domain) > 253:
+        return False
+    return all(len(label) <= 63 for label in domain.split("."))
+
+
+def strip_and_validate_co_authors(message: str) -> str:
+    """Remove a final global Co-authored-by trailer block after validating it."""
+
+    lines = message.rstrip("\n").split("\n")
+    first_index = find_co_author_start(lines)
+    if first_index is None:
+        return message
+
+    seen_emails: set[str] = set()
+    for line in lines[first_index:]:
+        if CO_AUTHORED_BY_LIKE_PATTERN.match(line) is None:
+            raise ValidationError(
+                "Co-authored-by trailers must appear as a single contiguous block "
+                "at the end of the commit message"
+            )
+        match = CO_AUTHORED_BY_PATTERN.fullmatch(line)
+        if match is None or not validate_email_lengths(
+            match.group("email"),
+            match.group("local"),
+            match.group("domain"),
+        ):
+            raise ValidationError(
+                "Co-authored-by trailer must use 'Co-authored-by: Name <email>' on one line"
+            )
+        email = match.group("email")
+        normalized_email = email.lower()
+        if normalized_email in seen_emails:
+            raise ValidationError(
+                f"Co-authored-by block contains duplicate email '{email}'"
+            )
+        seen_emails.add(normalized_email)
+
+    spacing_is_exact = (
+        first_index >= 2
+        and lines[first_index - 1] == ""
+        and lines[first_index - 2].strip() != ""
+    )
+    if not spacing_is_exact:
+        raise ValidationError(
+            "Co-authored-by block must have exactly one blank line before it"
+        )
+
+    return "\n".join(lines[: first_index - 1]) + "\n"
 
 
 def validate_header(text: str, block_name: str) -> Header:
@@ -349,6 +445,7 @@ def validate_message(message: str, mode: str) -> None:
         raise ValidationError("subject must be the first line of the message")
     if "```" in message:
         raise ValidationError("commit message must not contain Markdown code fences")
+    message = strip_and_validate_co_authors(message)
 
     if mode == "english":
         message_without_references, _ = strip_and_validate_references(message)

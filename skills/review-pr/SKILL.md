@@ -29,8 +29,9 @@ description: 审查 GitHub PR 的准确 head/base diff、关联 issue、CI 和 r
 明确调用本 Skill 审查 PR 时，默认包含检查全部开放线程，并对确认已修复或不再适用的线程
 回复依据后 resolve；该评论维护授权不需要逐条重复确认。用户只读、仅方案、禁止评论或
 限制远程操作时遵守其限制，只检查和报告。隐式选用本 Skill 不自行扩大发布回复的授权；
-按已有任务授权执行。其他产品修复、push、发布独立评论、approve、删除评论或关闭 PR
-仍不包含在上述授权中。仅方案或解释不执行 Git 准备。
+按已有任务授权执行。其他产品修复、合并、push、发布独立评论、approve、删除评论、创建替代 PR 或关闭 PR
+仍不包含在上述授权中；报告给出的采纳、follow-up、另行实现或关闭建议仅用于辅助决策。
+仅方案或解释不执行 Git 准备。
 
 ## 核心安全边界
 
@@ -55,10 +56,11 @@ description: 审查 GitHub PR 的准确 head/base diff、关联 issue、CI 和 r
 ## 审查流程
 
 1. 读取 [证据收集与刷新](references/evidence-workflow.md)，收集并冻结 PR 身份、head/base、
-   [问题背景](references/problem-review.md)、checks 和完整 threads/replies。
+   [问题背景](references/problem-review.md)、checks 和完整 threads/replies；按问题背景协议核对
+   关键主张并判断问题价值。
 2. 允许 Git 准备时读取 [本地准备与 latest-base](references/local-preparation.md)；只读模式直接使用准确远程证据。
-3. 将 PR 目标、关键验收条件、冻结 base/head 和完整 raw diff 交给 `review`，检查需求满足程度、
-   实现方式与代码正确性。
+3. 将核实后的 PR 目标、范围判断、关键验收条件、冻结 base/head 和完整 raw diff 交给 `review`，
+   在对照 PR 前先构思最小参考方案（非琐碎改动），再评估需求满足程度、实现方式与代码正确性。
 4. 评估每个开放 thread，包括 outdated、bot 和所有回复。已有评论只放在对应评论条目，
    不重复列为独立 finding。读取 [线程维护](references/thread-resolution.md) 判定是否已修复或
    不再适用；在授权范围内先回复依据、确认成功后 resolve，仍有效或证据不足则保持开放。
@@ -74,7 +76,9 @@ description: 审查 GitHub PR 的准确 head/base diff、关联 issue、CI 和 r
 ## 完成与停止条件
 
 只有准确 remote head/base 与 merge-base、完整 diff、目标/问题证据、CI 状态、全部开放 threads
-及回复均已审查，最终刷新没有未检查活动，且最终报告通过交付检查时，才算完成。最终刷新发现 head/base、
+及回复均已审查，最终刷新没有未检查活动，且最终报告通过交付检查时，才算完成。明确请求完整
+PR 审查时，即使早期判断问题价值偏低，仍需履行上述完整审查与最终刷新，不以早期价值判断
+跳过 diff 或线程检查。最终刷新发现 head/base、
 需求或线程变化时，根据影响更新 checkout、范围和判断，处理后再刷新一次。
 
 引用有歧义、准备会覆盖本地状态、依赖或必需证据不可用、身份/内容持续漂移、冲突需要产品判断，
