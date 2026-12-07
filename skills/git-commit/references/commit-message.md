@@ -13,10 +13,10 @@
 
 ## 外部引用与共同作者
 
-- **外部引用（`References:`）**：仅当请求、已采纳调查或 staged 内容包含直接影响本次动机、诊断、设计或验证的外部 PR、Issue、thread、文档或网页时，在每个语言区块末尾添加 `References:`（单语 1 份，双语两区块各 1 份相同 URL，按首次出现顺序去重排列）。使用精确 canonical URL（不用仓库首页、搜索页或裸编号），不因徽章或普通链接自动引用，不用 `Closes:`/`Fixes:`/`Resolves:`；正文须说明引用与变更的关系及证据边界。
+- **外部引用（`References:`）**：仅当请求、已采纳调查或 staged 内容包含直接影响本次动机、诊断、设计或验证的外部 PR、Issue、thread、文档或网页时，在每个语言区块末尾添加 `References:`（单语 1 份，双语两区块各 1 份相同 URL，优先按首个语言区块正文的首次出现顺序去重排列，正文未提及时按已采纳证据的首次出现顺序排列）。使用精确 canonical URL（不用仓库首页、搜索页或裸编号；目标无法唯一确认时不猜测，先报告缺失信息），不因徽章或普通链接自动引用，不用 `Closes:`/`Fixes:`/`Resolves:`；正文须说明引用与变更的关系及证据边界。
 - **共同作者（`Co-authored-by:`）**：采纳他人定位/原型后另行实现或共同完成同一提交时，可在整条提交消息最末尾附加全局 `Co-authored-by: <Name> <<email>>` trailer 块（双语只放末尾英文区块之后，不跨区块重复）。优先采用原 PR 公开的 `Author` 名称与邮箱（含 `users.noreply.github.com`），不得猜测或暴露私人邮箱。
 
-完整双语示例（含可选 `References:` 与 `Co-authored-by:`，单语仅保留英文区块并去除全局 trailer 前冗余区块）：
+完整双语示例（含可选 `References:` 与 `Co-authored-by:`；单语仅保留英文区块及可选末尾全局 trailer）：
 
 ```text
 fix(files): 原子写入后同步失效缓存哈希

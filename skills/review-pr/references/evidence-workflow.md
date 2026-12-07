@@ -32,7 +32,7 @@ python3 "<review-skill-dir>/scripts/collect_review_snapshot.py" --repo <prepared
 
 - **`review.mode: git_objects`**：本地分支含未推送提交时，源码/测试/调用链必须通过 `git show <review-head-sha>:<path>`（基线用 merge-base）与 `git ls-tree -r --name-only <review-head-sha>` 读取，报告链接使用准确远程 SHA，不得用当前工作区文件或本地领先测试结论归属给远程 PR。未获授权不新建分支/worktree 或 push，收尾复验本地 HEAD 未漂移。
 - **验证与 CI**：绑定同一 `headRefOid` 且全通过的 checks 可作证据，仍须按仓库规则、高风险发现或未覆盖路径做针对性验证（除非明确要求不 `--watch`）。历史 patch 空白检查使用 `git diff --check <frozen-merge-base> <remote-head-sha>`。
-- **修前/修后对照与安全边界**：PR 引入归因对比 `frozen-merge-base` vs 远程 head；集成结果对比 `frozen-base` vs 集成候选。运行时对照只能在干净且获准的隔离环境执行，严禁静默切换原 checkout、在工作树遗留临时产物或执行有外部副作用的命令；无法本地复现或只读/`git_objects` 模式明确标为验证限制。
+- **修前/修后对照与安全边界**：PR 引入归因对比 `frozen-merge-base` vs 远程 head；集成结果对比 `frozen-base` vs 集成候选（若在其上叠加 follow-up，分别记录原集成候选与最终候选 SHA 及结果）。运行时对照只能在干净且获准的隔离环境执行，严禁静默切换原 checkout、在工作树遗留临时产物或执行有外部副作用的命令；无法本地复现或只读/`git_objects` 模式明确标为验证限制。
 - **基线红 CI 归因**：按证据严格区分四类——`已确认由 PR 引入`（同条件 `merge-base` 通过且证据定位到 PR 改动，可附注 `base` 是否同挂）、`基线既有失败（非本 PR 引入）`（准确 `merge-base` 或无分叉 `base` 同根因失败）、`目标 base 也存在同类失败（PR 是否引入未确认）`、`归因未确认`；必需检查仍服从仓库合并规则。
 - **开放线程评估**：逐条结合远程 head 与调用链判定为 `成立`、`部分成立`、`不成立`、`已过时/不适用` 或 `需要产品决策`。
 

@@ -40,4 +40,4 @@ PR review 语义审查前读取；目标仅是判断改动是否解决原问题�
 
 ## 最终复验
 
-最终 refresh 重读直接来源与已选讨论（传 previous snapshot 时自动沿用先前 `--issue`/`--issue-comments`，显式传新选项会覆盖对应组；损坏或不匹配触发 `evidence_reset` 时须从已知目标重建覆盖）。来源变更时基于 `context_delta` 同步更新受影响的验收判断、主张核查、价值判断与方案对照；CI 状态不变或仅状态变更不重做未变的需求分析。持续变化或受阻时报告证据范围限制，不把未覆盖最新需求写成已验证。
+最终 refresh 重读直接来源与已选讨论（传 previous snapshot 时自动沿用先前 `--issue`/`--issue-comments`，显式传新选项会覆盖对应组；未传 previous snapshot 时须重复传入本轮采用的 `--issue`/`--issue-comments`，不得遗漏先前引用的来源；损坏或不匹配触发 `evidence_reset` 时须从已知目标重建覆盖）。来源变更时基于 `context_delta` 同步更新受影响的验收判断、主张核查、价值判断与方案对照；CI 状态不变或仅状态变更不重做未变的需求分析。持续变化或受阻时报告证据范围限制，不把未覆盖最新需求写成已验证。

@@ -35,7 +35,7 @@
 2. 用 `plan --apply-receipt <file>` 加新 URL 生成预期正文（保留原标题/Draft/Issue 策略与非媒体正文）。保存前立即用上次已验证参数跑 `plan --apply-receipt <file> --verify-pr <number>` 确认无并发编辑后再保存或运行 `gh pr edit <number> --repo <repo> --body-file <file>`。
 3. 以最终参数再运行 `plan --apply-receipt <file> --verify-pr <number>` 核对正文与身份，并打开 GitHub 渲染页确认图片加载、视频播放或外链可访问（无法确认时如实说明）。
 
-重试前先读回同一 PR：已达目标直接复验，仍为旧版则复用已有 URL 补传缺失项，状态不明时停止不覆盖。CLI 部分上传失败时脚本会核对已上传项并返回 `uploaded_media` 与 `missing_media`，可按原 URL + `uploaded_media` 恢复复验；PR 未编辑时原样重试 `apply` 可复用（视频按位置匹配并返回 `reused_video_notice`），向已有 PR 新增/替换视频须走本补传流程。
+重试前先读回同一 PR：已达目标直接复验，仍为旧版则复用已有 URL 补传缺失项，状态不明时停止不覆盖。CLI 部分上传失败时脚本会核对已上传项并返回 `uploaded_media` 与 `missing_media`，可按原 URL + `uploaded_media` 并保留创建当时的 `--media-incomplete`/`--screenshots-incomplete` 标记恢复旧正文复验，生成新正文时再按剩余缺口调整标记（`plan --apply-receipt` 返回的 `needs_media` 只反映本次调用参数而非原始 `missing_media`）；PR 未编辑时原样重试 `apply` 可复用（视频按位置匹配并返回 `reused_video_notice`），向已有 PR 新增/替换视频须走本补传流程。
 
 ## 远程写入、幂等与输出
 
