@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check whitespace and current release links
+      - name: Check diff whitespace
         env:
           BEFORE_SHA: ${{ github.event.before }}
         run: |
@@ -37,21 +37,6 @@ jobs:
           else
             git diff --check "$BEFORE_SHA" "$GITHUB_SHA"
           fi
-          if git grep -n 'docs/release' -- AGENTS.md docs/agents docs/exec-plans/README.md docs/histories/README.md release; then
-            echo 'Found an obsolete docs/release reference in current documentation.' >&2
-            exit 1
-          fi
-          test ! -e docs/release
 
-      - name: Check plan and history filenames
-        run: |
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-
-          pattern = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*(?:\.\d+\.\d+)?\.md$")
-          roots = (Path("docs/exec-plans/active"), Path("docs/exec-plans/completed"), Path("docs/histories"))
-          invalid = [str(path) for root in roots if root.exists() for path in root.rglob("*.md") if path.name not in {"README.md", "template.md", "templates.md"} and not pattern.match(path.name)]
-          if invalid:
-              raise SystemExit("Invalid plan/history filenames:\n" + "\n".join(invalid))
-          PY
+      - name: Validate repository structure and doc records
+        run: python3 scripts/validate-skills.py

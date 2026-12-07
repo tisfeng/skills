@@ -723,6 +723,28 @@ class WorkflowIntegrationTests(unittest.TestCase):
         self.assertNotEqual(mutated.returncode, 0)
         self.assertIn("non-screenshot Issue body differs", mutated.stderr)
 
+    def test_empty_attachment_file_is_rejected_before_create(self) -> None:
+        empty_img = self.root / "empty.png"
+        empty_img.write_bytes(b"")
+        res = self.run_cli(
+            "apply",
+            "--kind",
+            "dev",
+            "--title",
+            "dev: reject empty attachment",
+            "--context",
+            "Empty screenshots fail before upload.",
+            "--scope",
+            "Check zero-byte attachment validation.",
+            "--has-screenshots",
+            "--screenshot-file",
+            "Empty",
+            str(empty_img),
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("attachment file is empty", res.stderr)
+        self.assertEqual(self.read_state()["create_calls"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

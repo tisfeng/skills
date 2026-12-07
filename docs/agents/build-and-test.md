@@ -2,34 +2,15 @@
 
 ## 测试与验证原则
 
-- 只有用户在当前任务中明确要求添加测试代码时，才允许新增或扩写测试。修复真实 bug、新增功能、
-  修改复杂逻辑或判断存在回归风险，都不构成添加测试的授权。
-- 测试代码包括测试文件、suite、用例、断言、fixture、mock、测试 helper，以及仅为测试引入的
-  生产代码 hook。未获授权时可以运行和分析现有测试；如认为需要补充测试，只在结果中提出建议。
-- 获得授权后优先更新现有用例，并遵循最小范围原则；不要为了测试简单实现而增加生产抽象、mock
-  或测试 hook。
-
-- 先运行与改动直接相关的检查；仅在新变更、失败或未解决风险出现时扩大验证。
-- 最终审查和验证覆盖最终内容快照。相同快照、命令和环境的有效结果可复用；内容、
-  环境或证据变化并影响结论时，重新运行相关检查。
-- 尚未解决且经核实的阻塞问题、失败验证或必要证据缺失时不能声称完成或自动提交。
-- 纯治理 Markdown、文档重组或低风险配置默认只运行静态检查；用户明确要求构建或测试时，仍按
-  请求执行相称的验证。
+- 只有用户在当前任务中明确要求添加或扩写测试代码（含测试文件、用例、断言、fixture、mock 或仅服务于测试的生产 hook）时，才允许修改测试；修复缺陷、新增功能或判断存在回归风险不自动构成授权。未获授权时可运行分析现有测试并提出建议；获授权后优先最小范围扩展既有用例，不为简单实现增加生产抽象、mock 或 hook。
+- 先运行与改动直接相关的检查，仅在新变更、失败或未解决风险出现时扩大验证；最终审查和验证必须覆盖最终内容快照。相同快照、命令与环境的有效结果可复用，纯治理 Markdown 或文档重组默认只运行静态检查（用户明确要求测试时除外）。
+- 存在未解决阻塞、失败验证或必要证据缺失时，不得声称完成或自动提交。
 
 ## 本仓库验证
 
-- 每次变更运行 `git diff --check`。
-- 修改 Skill、Skill 脚本或 Skill 测试时运行 `python3.12 scripts/validate-skills.py` 和直接相关的
-  Python 单测。
-- 修改 Skill 依赖、资源引用或跨项目执行行为时，运行
-  `python3.12 -m unittest discover -s tests -p 'test_skill_portability.py'`，验证隔离消费者中的
-  安装资产与 helper 行为；它不能替代实际 Agent 对项目规则的理解和执行验证。
-- 修改 Python 时运行针对性单测与 `python3.12 -m compileall -q scripts skills`；修改 Shell 时运行
-  `bash -n`；修改 JSON 或 YAML 时使用对应的解析器检查。
-- 修改项目技能发现入口或其校验器时运行 `python3.12 scripts/validate-skills.py`，检查公开链接、
-  目录链接与内部技能。
-- 文档结构变化时检查现行相对链接、锚点和已删除路径引用。
-- 纯治理 Markdown 不进入工程、运行时或 Skill 安装载荷。
+[`scripts/validate-skills.py`](../../scripts/validate-skills.py) 统一执行机械预检：Skill frontmatter、`.agents/skills/` 发现链接、`README` 技能目录、现行 Markdown 相对路径与 `#anchor`、plan/history 命名与归档月份目录、冲突标记、行尾空白、本机绝对路径、AI 作者文件头、废弃路径引用及 Python/Shell/JSON 语法。
 
-静态检查只能证明仓库文本、脚本和测试快照一致；它不证明 Skill 安装、下游发现或运行时加载
-行为。
+- 每次变更运行 `git diff --check` 与 `python3.12 scripts/validate-skills.py`。
+- 修改 Skill、脚本、依赖、资源或测试时，运行受影响的 `skills/*/tests` 与 `tests/test_validate_skills.py`、`tests/test_skill_portability.py`（隔离消费者回归）。
+
+静态检查和可移植性单测只能证明仓库快照与隔离 helper 一致，不能替代实际 Agent 对项目规则的理解与运行时加载验证；纯治理 Markdown 不进入运行时或 Skill 安装载荷。

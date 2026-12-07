@@ -8,13 +8,10 @@
 
 ## 创建与归档
 
-- 方案、检查和解释只在当前回复中呈现，不创建 active plan。
-- 多步骤、跨模块或高风险的执行任务在 `active/` 使用 [`templates.md`](templates.md)；
-  完成后按文件名月份移入 `completed/YYYY-MM/`。
-- 新计划从当前模板创建，保留模板中的必填字段、章节和顺序。
+- 多步骤、跨模块或高风险的执行任务在 `active/` 使用 [`templates.md`](templates.md)；完成后按文件名月份移入 `completed/YYYY-MM/`。
+- 新计划从当前模板创建，保留必填字段、章节和顺序；方案与解释仅在回复中呈现，不创建 active plan。
 
 ## 内容
 
 - plan 记录目标、范围、步骤、风险和验证。
-- 文件命名与 slug 规则（含同一任务与 history 共享 slug）见
-  [`../histories/README.md`](../histories/README.md#命名与-slug)。
+- 命名与 slug 规则（含与 history 共享 slug）及 history 触发条件见 [`../histories/README.md`](../histories/README.md#命名与-slug)。

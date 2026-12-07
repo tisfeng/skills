@@ -292,11 +292,16 @@ def validate_header(text: str, block_name: str) -> Header:
         raise ValidationError(
             f"{block_name}: unsupported type '{commit_type}'; expected one of {allowed}"
         )
+    subject = match.group("subject")
+    if subject.endswith((".", "。", "!", "！", "?", "？", ";", "；")):
+        raise ValidationError(
+            f"{block_name}: subject must not end with sentence punctuation"
+        )
     return Header(
         commit_type=commit_type,
         scope=match.group("scope"),
         breaking=match.group("breaking") == "!",
-        subject=match.group("subject"),
+        subject=subject,
     )
 
 

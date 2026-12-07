@@ -196,6 +196,62 @@ class CommitMessageValidatorTests(unittest.TestCase):
             "maximum is 80",
             "english",
         )
+        self.assert_invalid(
+            block("fix(agent): enforce commit message validation.") + "\n",
+            "must not end with sentence punctuation",
+            "english",
+        )
+        self.assert_invalid(
+            bilingual(
+                local=block("fix(agent): 强制校验提交信息。", labels=CHINESE_BODY_LABELS)
+            ),
+            "must not end with sentence punctuation",
+        )
+
+    def test_validates_co_authored_by_trailers(self) -> None:
+        valid_trailer = "Co-authored-by: Alice <12345678+alice@users.noreply.github.com>"
+        self.assert_valid(block() + "\n\n" + valid_trailer + "\n", "english")
+        self.assert_valid(bilingual() + "\n" + valid_trailer + "\n")
+
+        # Body continuation line mentioning Co-authored-by: is preserved as prose.
+        prose_message = "\n\n".join(
+            [
+                "fix(agent): handle co-author mentions in body",
+                "context: Explain trailer handling.\nCo-authored-by: prose continuation",
+                "change: Ignore indented or mid-paragraph text.",
+                "impact: Keep valid commit bodies accepted.",
+            ]
+        )
+        self.assert_valid(prose_message + "\n", "english")
+
+        for bad_message, expected in (
+            (
+                bilingual() + valid_trailer + "\n",
+                "exactly one blank line before it",
+            ),
+            (
+                block() + "\n\n" + valid_trailer + "\n" + valid_trailer.upper().replace("CO-AUTHORED-BY:", "Co-authored-by:") + "\n",
+                "duplicate email",
+            ),
+            (
+                block() + "\n\nCo-authored-by: Alice <bad-email>\n",
+                "Name <email>",
+            ),
+            (
+                bilingual(
+                    local=block("fix(agent): 强制校验提交信息", labels=CHINESE_BODY_LABELS)
+                    + "\n\n"
+                    + valid_trailer
+                ),
+                "single contiguous block at the end",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assert_invalid(
+                    bad_message,
+                    expected,
+                    "english" if "english" in expected or bad_message.startswith("fix(agent): enforce") else "bilingual",
+                )
 
     def test_requires_matching_bilingual_header_signatures(self) -> None:
         self.assert_invalid(

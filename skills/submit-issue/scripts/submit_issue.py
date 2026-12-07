@@ -406,6 +406,12 @@ def validate_creation_attachments(
     for _, path, _ in files:
         if not path.is_file():
             raise SubmitIssueError(f"attachment file is not accessible: {path}")
+        try:
+            size = path.stat().st_size
+        except OSError as error:
+            raise SubmitIssueError(f"attachment file is not accessible: {path}") from error
+        if size <= 0:
+            raise SubmitIssueError(f"attachment file is empty: {path}")
     help_text = run_command(["gh", "issue", "create", "--help"], cwd=cwd).stdout
     if "--attach" not in help_text:
         raise SubmitIssueError(
