@@ -21,7 +21,7 @@ description: 审查 GitHub PR 的准确 head/base diff、关联 issue、CI 和 r
 ## 核心安全边界
 
 - 默认本地模式先查 `git status --short --branch`：当前 checkout 脏时在切分支前停止（显式 worktree 模式可从脏源继续且不得改动原 checkout）。
-- 多阶段 review 须把首次回执 `checkout.branch` 传给 helper `--reuse-branch`，并用 `prepare_helper_fingerprint.py` 复验辅助资产版本一致性，失败即停止而不静默切换分支。
+- 多阶段 review 须把首次回执 `checkout.branch` 传给 helper `--reuse-branch`，失败即停止而不静默切换分支。
 - 不覆盖、删除、重命名、rebase、reset、强制更新、stash 或丢弃本地分支/worktree/变更；不 detached checkout 或以 fetch ref 绕过 PR 身份验证。
 - 普通审查须绑定 PR 元数据准确 `headRefOid` 与真实 base/merge-base diff：本地同名分支按 actual upstream 仓库与分支确认关联（不受 PR 作者或 remote 别名限制），落后则 fast-forward，干净且领先则保留本地提交以 `git_objects` 模式审查冻结远程对象，分叉时停止。
 - `mergeable: CONFLICTING`、`mergeStateStatus: DIRTY` 或 base 领先不构成 latest-base 授权；除非明确要求，全程不 push，审查后保留准备好的分支或 worktree。
@@ -35,7 +35,7 @@ description: 审查 GitHub PR 的准确 head/base diff、关联 issue、CI 和 r
 5. 若任务包含获准的冲突处理、验证或本地提交，先完成这些操作，再在结论前立即执行最终刷新并处理所有新活动。
 6. 生成最终回复前重新读取 [PR 审查报告](references/reporting.md)（此前已读或摘要提及不替代此次读取），按契约组织正文并通过 [交付检查](references/reporting.md#交付检查) 后再输出。
 
-大 PR 或需复用快照文件时读取 [快照传输协议](references/snapshot-protocol.md)；复杂复审可按需读取 [完整示例](references/report-example.md)。
+大 PR 或需复用快照文件时给 `pr_review_api.py` 传 `--out <task-temp>/snapshot.json`（用内置读文件工具分片读取）；复杂复审可按需读取 [完整示例](references/report-example.md)。
 
 ## 完成与停止条件
 

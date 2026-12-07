@@ -9,14 +9,14 @@ PR review 语义审查前读取；目标仅是判断改动是否解决原问题�
 
 ## 采集器与证据覆盖
 
-`review_snapshot.py` 默认采集 closing issue 与标题/正文直接引用（仅作 `mentioned`）的正文与元数据；示例/代码块引用不会自动提取，须人工补齐。发现遗漏来源或需完整讨论时在 `collect`/`refresh` 传可重复参数（短编号 `#N` 按 PR base 仓库解析）：
+`pr_review_api.py` 默认采集 closing issue 与标题/正文直接引用（仅作 `mentioned`）的正文与元数据；示例/代码块引用不会自动提取，须人工补齐。发现遗漏来源或需完整讨论时在 `collect`/`refresh` 传可重复参数（短编号 `#N` 按 PR base 仓库解析）：
 
 ```text
 --issue OWNER/REPO#NUMBER
 --issue-comments OWNER/REPO#NUMBER
 ```
 
-存在讨论且无法确定是否改变复现/范围/验收时必须传 `--issue-comments` 完整分页读取；无需依赖时可保留 `not_requested`，但不得声称已读讨论。`references_complete` 与 `bodies_collected` 仅代表采集覆盖而不代表需求已理解或功能通过；保留 `partial`/`not_collected`、权限拒绝、`unavailable`（不存在或不可见）与 `not_issue` 缺口。
+存在讨论且无法确定是否改变复现/范围/验收时必须传 `--issue-comments` 完整分页读取；无需依赖时可保留 `not_requested`，但不得声称已读讨论。`bodies_collected` 仅代表采集覆盖而不代表需求已理解或功能通过；保留 `partial`、权限拒绝、`unavailable`（不存在或不可见）与 `not_issue` 缺口。
 
 ## 主张核查与价值判断
 
@@ -40,4 +40,4 @@ PR review 语义审查前读取；目标仅是判断改动是否解决原问题�
 
 ## 最终复验
 
-最终 refresh 重读直接来源与已选讨论（传 previous snapshot 时自动沿用先前 `--issue`/`--issue-comments`，显式传新选项会覆盖对应组；未传 previous snapshot 时须重复传入本轮采用的 `--issue`/`--issue-comments`，不得遗漏先前引用的来源；损坏或不匹配触发 `evidence_reset` 时须从已知目标重建覆盖）。来源变更时基于 `context_delta` 同步更新受影响的验收判断、主张核查、价值判断与方案对照；CI 状态不变或仅状态变更不重做未变的需求分析。持续变化或受阻时报告证据范围限制，不把未覆盖最新需求写成已验证。
+最终 `refresh` 时传入本轮采用的 `--issue`/`--issue-comments` 重读直接来源与已选讨论；若发生 `context` 变化，同步更新受影响的验收判断、主张核查、价值判断与方案对照；CI 状态不变或仅状态变更不重做未变的需求分析。持续变化或受阻时报告证据范围限制，不把未覆盖最新需求写成已验证。

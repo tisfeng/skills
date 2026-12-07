@@ -21,7 +21,7 @@ description: 将当前 worktree 的任务提交 rebase 到本地目标分支，�
 
 ## 主流程
 
-1. 读取 [集成协议](references/integration-workflow.md)，先运行只读 helper 收集源/目标事实并校验 `stable == true`。
+1. 读取 [集成协议](references/integration-workflow.md)，先运行只读 helper 收集源/目标事实。
 2. 按协议解析目标分支（显式指定或实时查询远程默认分支，歧义或缺失时停止请用户指定）及处理 detached HEAD（空工作树且无提交时不建空分支）。
 3. 源与目标相同时，仅调用 `git-commit` 完成提交和回执。
 4. 普通集成先用 `git-commit` 提交获准源变更至源 worktree 干净，检查 `<target>..<source>` 提交与路径范围后执行 rebase 并复核补丁。

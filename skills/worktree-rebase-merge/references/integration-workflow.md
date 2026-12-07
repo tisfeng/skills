@@ -11,7 +11,7 @@ python3 "<worktree-skill-dir>/scripts/collect-integration-facts.py" \
   --source <source-path> [--target <target-branch>] [--source-branch <detached-candidate>]
 ```
 
-核对 `schema_version`、`stable`、`mode`、源/目标 OID、`status`、进行中操作、`target.selected`/`checkouts`、`source_branch` 及 `range`。helper 只读，不判断用户授权，也不替代写入前复验。本地目标分支必须存在；多个干净目标 worktree 选第一个，全部为脏时记录路径与 status 并按下方暂停。
+核对 `schema_version`、`mode`、源/目标 OID、`status`、进行中操作、`target.selected`/`checkouts`、`source_branch` 及 `range`。helper 只读，不判断用户授权，也不替代写入前复验。本地目标分支必须存在；多个干净目标 worktree 选第一个，全部为脏时记录路径与 status 并按下方暂停。
 
 ## 挂接 Detached HEAD
 

@@ -8,27 +8,27 @@
 
 ## 初始快照
 
-优先运行：
+优先运行单次原子收集命令（大 PR 可追加 `--out <task-temp>/snapshot.json` 将完整 JSON 写入文件并用 `--pr-json` 传给准备脚本）：
 
 ```bash
-python3 "<review-pr-skill-dir>/scripts/review_snapshot.py" collect --repo <base-owner>/<base-repo> --pr <number>
+python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" collect --repo <base-owner>/<base-repo> --pr <number>
 ```
 
-核对 `schema_version: 1`、`mode: collect` 且身份一致；缺字段、读取失败或漂移时本轮混合证据无效。checks 必须绑定冻结 head，空 checks 集合不是绿色 CI 证据。`summary.context.coverage` 缺口须保留；需求提炼与 `--issue`/`--issue-comments` 补充见 [问题背景与功能核对](problem-review.md)，大 PR 分页与文件复用见 [快照传输协议](snapshot-protocol.md)。
+核对 `mode: collect` 且身份一致；checks 必须绑定冻结 head，空 checks 集合不是绿色 CI 证据。`summary.context.coverage` 缺口须保留；需求提炼与 `--issue`/`--issue-comments` 补充见 [问题背景与功能核对](problem-review.md)。
 
 ## 手动快照回退
 
-仅当 `review_snapshot.py` 不可用时使用（helper 报身份/head 漂移时应重新收集一次，再次漂移则报告限制而不绕过）。按顺序：1) `gh pr view` 读取 PR 元数据并冻结 `number`/`url`/`headRefOid`/`baseRefName`/`baseRefOid`，按问题背景协议采集选定 issue 正文/讨论；2) 运行 `review_threads.py collect`（或用 GraphQL 对 `reviewThreads` 与各线程 `comments` 全部分页）及 `gh pr checks --json bucket,link,name,state,workflow`（失败/pending 状态码仍为有效审查事实）；3) 结束时再次 `gh pr view` 复验上述五个身份字段与 threads 身份完全一致后才绑定 checks，不伪造 helper fingerprint。
+仅当 `pr_review_api.py` 不可用时使用。按顺序：1) `gh pr view` 读取 PR 元数据并冻结 `number`/`url`/`headRefOid`/`baseRefName`/`baseRefOid`，按问题背景协议采集选定 issue 正文/讨论；2) 用 GraphQL 对 `reviewThreads` 与各线程 `comments` 全部分页及 `gh pr checks --json bucket,link,name,state,workflow`；3) 结束时再次 `gh pr view` 复验上述五个身份字段一致后才绑定 checks。
 
 ## 代码范围与语义审查
 
-本地准备冻结 base/merge-base/remote head 后，调用配套 `review`：
+本地准备冻结 base/merge-base/remote head 后，按配套 `review` 的 [commit/range 协议](../../review/references/commit-range-snapshot.md) 用冻结端点原生只读 `git` 命令读取 diff（不用本地 latest-base merge HEAD 替代 remote head）：
 
 ```bash
-python3 "<review-skill-dir>/scripts/collect_review_snapshot.py" --repo <prepared-checkout> --range '<frozen-base-sha>...<remote-head-sha>'
+git -C <prepared-checkout> merge-base --all <frozen-base-sha> <remote-head-sha>
+git -C <prepared-checkout> diff --name-status --find-renames <frozen-merge-base> <remote-head-sha>
+git -C <prepared-checkout> diff --binary --full-index --unified=5 --no-ext-diff --no-textconv <frozen-merge-base> <remote-head-sha>
 ```
-
-核对返回 merge-base 与准备回执一致并完整读取 raw patch（helper 不可用时用等价冻结端点 `git diff --name-status` 与完整 `git diff`），不用本地 latest-base merge HEAD 替代 remote head。
 
 - **`review.mode: git_objects`**：本地分支含未推送提交时，源码/测试/调用链必须通过 `git show <review-head-sha>:<path>`（基线用 merge-base）与 `git ls-tree -r --name-only <review-head-sha>` 读取，报告链接使用准确远程 SHA，不得用当前工作区文件或本地领先测试结论归属给远程 PR。未获授权不新建分支/worktree 或 push，收尾复验本地 HEAD 未漂移。
 - **验证与 CI**：绑定同一 `headRefOid` 且全通过的 checks 可作证据，仍须按仓库规则、高风险发现或未覆盖路径做针对性验证（除非明确要求不 `--watch`）。历史 patch 空白检查使用 `git diff --check <frozen-merge-base> <remote-head-sha>`。
@@ -41,11 +41,11 @@ python3 "<review-skill-dir>/scripts/collect_review_snapshot.py" --repo <prepared
 结论前立即运行：
 
 ```bash
-python3 "<review-pr-skill-dir>/scripts/review_snapshot.py" refresh \
+python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" refresh \
   --repo <base-owner>/<base-repo> --pr <number> \
-  --expected-head <head-sha> --expected-base-name <base-branch> --expected-base-sha <frozen-base-sha> \
-  --expected-pr-fingerprint <sha256> --expected-context-fingerprint <sha256> \
-  --expected-threads-fingerprint <sha256> --expected-checks-fingerprint <sha256>
+  --expected-head <head-sha> --expected-base-sha <frozen-base-sha> \
+  --expected-pr-fp <sha256> --expected-context-fp <sha256> \
+  --expected-threads-fp <sha256> --expected-checks-fp <sha256>
 ```
 
-`unchanged: true` 可复用冻结证据（大快照用 previous snapshot 读取 `context_delta`/`threads_delta`）。发现变化时：head 变化须更新准备并重审 diff、finding 与对照；base 变化重冻范围并复核增量与红 CI 基线归因；描述/issue/讨论变化重核目标与方案判断；thread/reply 变化更新评论条目；仅 checks 变化更新 CI 状态与归因。处理新活动后须再刷新一次直至无未检查项；持续漂移或读取失败时报告已审查 SHA 与未覆盖范围而不无限重试。
+`unchanged: true` 可复用冻结证据。发现变化时：head 变化须更新准备并重审 diff、finding 与对照；base 变化重冻范围并复核增量与红 CI 基线归因；描述/issue/讨论变化重核目标与方案判断；thread/reply 变化更新评论条目；仅 checks 变化更新 CI 状态与归因。处理新活动后须再刷新一次直至无未检查项；持续漂移或读取失败时报告已审查 SHA 与未覆盖范围而不无限重试。

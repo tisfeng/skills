@@ -1,16 +1,10 @@
 # 线程检查、回复与关闭
 
-仅在原 review thread 回复依据后 resolve conversation（不关闭 PR/issue），授权遵循 [入口的模式与授权](../SKILL.md#模式与授权)；只读或禁用评论处理时仅 collect 与报告。脚本不校验语义证据真实性，须由 Agent 逐条阅读评论、回复与准确远程代码判定。
+仅在原 review thread 回复依据后 resolve conversation（不关闭 PR/issue），授权遵循 [入口的模式与授权](../SKILL.md#模式与授权)；只读或禁用评论处理时仅收集与报告。脚本不校验语义证据真实性，须由 Agent 逐条阅读评论、回复与准确远程代码判定。
 
 ## 收集与判定
 
-已通过 `review_snapshot.py collect` 取得完整 threads/comments/`fingerprint`/`headRefOid` 时直接复用；否则运行：
-
-```bash
-python3 "<review-pr-skill-dir>/scripts/review_threads.py" collect --repo OWNER/REPO --pr NUMBER
-```
-
-必须评估全部 `isResolved == false` 线程（含 outdated、bot 与有回复线程）。只有以下两类可列入 apply plan：
+直接使用 `pr_review_api.py collect` 取得的完整 threads/comments/`headRefOid`。必须评估全部 `isResolved == false` 线程（含 outdated、bot 与有回复线程）。只有以下两类可列入 apply plan：
 
 - `fixed`：当前远程代码已消除原问题，附路径、逻辑/行号与实际验证情况。
 - `not_applicable`：代码/需求实质变化使原问题不再存在且无未答复实质追问。
@@ -23,18 +17,15 @@ python3 "<review-pr-skill-dir>/scripts/review_threads.py" collect --repo OWNER/R
 
 ## Plan 与 apply
 
-用本次收集的真实字段生成 version 2 JSON（禁止猜测 thread ID、SHA 或 fingerprint，`evidence_head` 须等于远程 `headRefOid` 且 `reply_body` 非空）：
+用本次收集的真实字段生成 JSON（禁止猜测 thread ID 或 SHA，`evidence_head` 须等于远程 `headRefOid` 且 `reply_body` 非空）：
 
 ```json
 {
-  "version": 2,
   "repo": "OWNER/REPO",
   "number": 123,
-  "id": "PR_ID",
   "headRefOid": "REMOTE_HEAD_SHA",
   "decisions": [{
     "thread_id": "THREAD_ID",
-    "fingerprint": "COLLECTED_FINGERPRINT",
     "assessment": "fixed",
     "evidence_head": "REMOTE_HEAD_SHA",
     "evidence": "path:line 的实际远程代码如何消除原问题；相关验证结果",
@@ -44,12 +35,12 @@ python3 "<review-pr-skill-dir>/scripts/review_threads.py" collect --repo OWNER/R
 }
 ```
 
-按任务授权运行（不要直接修改旧 fingerprint 绕过复核，再次执行前须重新 collect 并确认既有回复仍准确应对全部追问）：
+按任务授权运行批量应用：
 
 ```bash
-python3 "<review-pr-skill-dir>/scripts/review_threads.py" apply --plan PLAN.json --allow-reply --allow-resolve
+python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" apply-threads --plan PLAN.json --allow-reply --allow-resolve
 ```
 
-- 脚本在每条操作前定向核验 PR 身份/状态/head、线程内容指纹与 `viewerCanResolve`，确认回复状态为 `SUBMITTED` 后再 resolve 并复验；若登录用户已有完全相同 `SUBMITTED` 回复则复用，已关闭线程直接跳过。
-- GitHub `resolveReviewThread` 没有 expected-head CAS 且分页非原子事务：若发生异常、head/回复漂移或部分失败（返回非零退出码），保留结果与失败细节并先重新 collect 核实实际状态，不盲目重试或自动 unresolve。apply 后仍须执行最终全量刷新并统计本轮回复数、resolve 数与最终开放线程数。
-- 测试禁止访问真实 PR，须使用 fake API 验证守卫与部分失败。
+- 脚本在单次预检核对 PR 状态与 `headRefOid`、线程归属及 `viewerCanResolve` 后，通过批量 GraphQL mutation 执行回复与 resolve（若登录用户已有完全相同 `SUBMITTED` 回复则自动复用，已关闭线程直接跳过）。
+- 若发生部分失败或 head 漂移（返回非零退出码），保留结果与失败细节并先重新 `collect` 核实实际状态，不盲目重试或自动 unresolve。apply 后仍须执行最终刷新并统计本轮回复数、resolve 数与最终开放线程数。
+- 测试禁止访问真实 PR，须使用 fake/mock API 验证守卫与部分失败。

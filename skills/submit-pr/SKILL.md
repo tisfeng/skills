@@ -18,17 +18,17 @@ description: 创建或复用当前 checkout 已提交变更的 GitHub PR，必�
 ## 主流程
 
 1. 读取 [工作流契约](references/workflow.md)，确定英文标题、正文语言、固定正文、关联证据、Issue 策略、拓扑与恢复规则。
-2. 记录 `HEAD`、分支与 staged/unstaged/untracked 边界；detached checkout 按统一命名规范与 `validate` 确定字面名并在本轮 `preflight`/`plan`/`apply` 显式传入 `--head-branch`（调用 Agent 不在 helper 外建/切分支）。
-3. 提交 staged 内容、fetch 或 `apply` 前先用本轮拓扑参数与 `--head-branch` 运行 `preflight`：当前分支与 base/default 同名（即使传不同 `--head-branch`），或显式 `--head-branch` 与任一保护分支（base/default/`--protected-branch`）同名时一律停止（前者须先新建并切换任务分支后重跑，已有提交会保留）。
-4. `plan` 模式按第 6 步预览完整 PR（缺少提交或 cached base 时只报告缺口，不写入）。
+2. 记录 `HEAD`、分支与 staged/unstaged/untracked 边界；detached checkout 按统一命名规范与 `validate` 确定字面名并在本轮 `plan`/`apply` 显式传入 `--head-branch`（调用 Agent 不在 helper 外建/切分支）。
+3. 仅当存在待提交 staged 内容、需确认分支安全后再提交或 `git-commit` 前置时先运行 `preflight`；工作树已干净时可直接跳过 `preflight`。当前分支与 base/default 同名，或显式 `--head-branch` 与保护分支同名时一律停止。
+4. `plan` 模式预览完整 PR（缺少提交或 cached base 时只报告缺口，不写入）。
 5. 默认/`draft` 模式要求工作树安全可交付：有 unstaged 或 untracked 内容时停止（不运行 `git add`）；仅 staged 非空时按宿主规则用 `git-commit` 提交；工作树干净时复用已有提交。fetch base 后核对 `<base-remote>/<base>..HEAD` 范围非空且包含 base（不自动改写历史）。
-6. 核查关联 Issue/PR，按 [验证附件交付](references/workflow.md#验证附件交付) 优先复用本次验证中已脱敏的材料，起草正文并运行 `plan` 展示语言来源与完整预览（用户要求确认或暂缓时停止）。
-7. 若已有本次交付的已验证 PR 且正在恢复附件，直接读回该 PR 进入第 8 步；否则使用相同参数及预览回执中的 `--expected-head-sha`、`--expected-plan-sha256` 运行 `apply`（`draft` 加 `--draft`），需建后补传时保存 `apply` JSON 回执及已验证参数。
-8. 按 [验证附件交付](references/workflow.md#验证附件交付) 完成补传、复验正文与媒体加载/播放，最后报告 PR URL、base/head 仓库与分支、head SHA、Draft、分支/push/PR 动作、附件结果及本轮新建提交的 `git-commit` 完整回执。
+6. 核查关联 Issue/PR，优先复用本次验证中已脱敏的媒体材料，起草正文并运行 `plan` 展示语言来源与完整预览（用户要求确认或暂缓时停止）。
+7. 使用相同参数及预览回执中的 `--expected-head-sha` 运行 `apply`（`draft` 加 `--draft`）。
+8. 若有建后补传媒体，按 [验证附件交付](references/workflow.md#验证附件交付) 在网页端上传并更新正文，最后报告 PR URL、base/head 仓库与分支、head SHA、Draft、分支/push/PR 动作、附件结果及本轮新建提交的 `git-commit` 完整回执。
 
 ## 安全、完成与停止
 
 - 只支持 GitHub remote；拓扑歧义时要求显式参数，不创建 fork。
 - 不 force push，不 rebase、merge、reset、stash、删 remote/分支，不切换 checkout 或推送保护分支；detached checkout 仅在 `apply` 内创建/复用分支 ref 而不改变 checkout 状态。
 - 不自动添加 reviewer、label、milestone 或 project，不 merge PR、评论或关闭 Issue；默认不等待 CI（仅用户或宿主规则要求时另查）。
-- 仅在 `apply` 成功且 `pr_verification.status == "passed"` 后（补传后以 `plan --apply-receipt … --verify-pr …` 为准）才可报告 PR 已验证；身份/范围漂移、不匹配或校验失败时保留已完成动作并停止，不覆盖维护者编辑或重复新建 PR。
+- 仅在 `apply` 成功且 `pr_verification.status == "passed"` 后才可报告 PR 已验证；身份/范围漂移、不匹配或校验失败时保留已完成动作并停止，不覆盖维护者编辑或重复新建 PR。

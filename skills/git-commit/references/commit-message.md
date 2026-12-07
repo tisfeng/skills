@@ -51,16 +51,14 @@ Co-authored-by: Alice <12345678+alice@users.noreply.github.com>
 - `feat`：新用户能力或行为；`fix`：缺陷或回归修复；`docs`：仅文档；`style`：仅格式/风格；`refactor`：保行为结构改进；`perf`：性能优化；`test`：仅测试；`build`：构建/依赖/打包；`ci`：CI 工作流；`chore`：其他维护；`revert`：回滚。
 - `scope` 优先使用 `parser`、`api`、`settings` 等具体模块，避免 `app`、`misc` 等宽泛名。
 
-## 提交前后校验
+## 提交前校验
 
-将与预览完全一致的内容写入任务专用消息文件并校验：
-
-```bash
-python3 "<git-commit-skill-dir>/scripts/validate-commit-message.py" --file <message-file> --mode <english|bilingual>
-```
-
-格式校验失败可直接修正并重跑，不因纯格式调整重问提交授权；但若候选内容或已确认消息实质变化，须重新展示并在确认模式重新批准。`git commit` 后、删除消息文件前以完整 hash 复验，失败时保留消息文件并报告阶段与错误，不自动 amend：
+通过 stdin（或临时消息文件）校验与预览完全一致的提交消息：
 
 ```bash
-python3 "<git-commit-skill-dir>/scripts/validate-commit-message.py" --commit <full-commit-hash> --expected-file <message-file> --mode <english|bilingual>
+python3 "<git-commit-skill-dir>/scripts/validate-commit-message.py" --file - --mode <english|bilingual> <<'EOF'
+<commit message>
+EOF
 ```
+
+格式校验失败可直接修正并重跑，不因纯格式调整重问提交授权；但若候选内容或已确认消息实质变化，须重新展示并在确认模式重新批准。`git commit` 后通过 `git show -s --format=%B HEAD` 核对真实消息与预览一致；若 hook 改写消息则停止并报告差异，不自动 amend。

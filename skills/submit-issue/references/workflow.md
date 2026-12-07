@@ -1,10 +1,10 @@
 # submit-issue 工作流契约
 
-执行 `plan` 或默认模式前阅读。运行 [`submit_issue.py`](../scripts/submit_issue.py)（参数详情见 `--help`）须选用可用 Python 3.10+ 解释器且 `plan` 与 `apply` 复用同一解释器；不要修改目标项目 Python 配置，缺少兼容解释器时直接报告缺口。
+执行 `plan` 或默认模式前阅读。运行 [`submit_issue.py`](../scripts/submit_issue.py)（参数详情见 `--help`）须选用可用 Python 3.10+ 解释器（不要改写目标项目 Python 配置，缺少兼容解释器时直接报告缺口）。
 
 ## 仓库解析与固定模板
 
-- **目标仓库**：显式 `--repo owner/repo` 或 `GH_REPO` 可在非 Git 目录运行；未指定时在 `GIT_OPTIONAL_LOCKS=0` 下读取当前 checkout 全部 GitHub remote，解析 fork 网络唯一根仓库（多个根仓库或无 remote 时停止并提示显式传入 `--repo`）。`preflight`/`plan`/`apply` 均实时校验 `isArchived == false` 与 `hasIssuesEnabled == true`，不跨调用缓存。
+- **目标仓库**：显式 `--repo owner/repo` 或 `GH_REPO` 可在非 Git 目录运行；未指定时在 `GIT_OPTIONAL_LOCKS=0` 下读取当前 checkout 全部 GitHub remote，解析 fork 网络唯一根仓库（多个根仓库或无 remote 时停止并提示显式传入 `--repo`）。`plan`/`apply` 均实时校验 `isArchived == false` 与 `hasIssuesEnabled == true`。
 - **固定模板**：不读取或合并 `.github/ISSUE_TEMPLATE/`；若仓库显式规则与固定模板冲突则停止说明。脚本通过 `--kind` 与对应字段渲染双语模板并禁止跨类型混传参数：
 
 | 类型 (`--kind`) | 固定模板 | 必填参数 | 选填参数（留空渲染 `N/A`） |
@@ -24,5 +24,5 @@
 ## 标签、查重与幂等验证
 
 - **标签与元数据**：默认不设 `assignee`、`milestone`、`project`、`parent` 或 `blocked-by`。显式 `--label` 按仓库现有标签大小写不敏感匹配并规范化，未知标签报错停止而不自动建标签；未传 `--label` 且未传 `--no-default-label` 时，若仓库已存在对应默认标签（`bug`/`enhancement`/`dev`）则自动应用并标注 `default_label_applied: true`，不存在则跳过。
-- **查重与幂等写入**：`plan` 只读查询 `potential_duplicates`（含 `open` 与 `closed`，可用 `--search-query` 覆盖默认查询）；`apply` 校验登录态与 `--expected-plan-sha256` 后，仅当恰有 1 条精确同标题开放 Issue 且 `title`/`labels`/`body`（含通过 `--screenshot-file` 上传的同组附件）与计划完全一致时才幂等复用（`reused`），多条或不匹配时停止。
-- **写后验证**：创建或复用后脚本读回校验 `OPEN`、标题、完整标签与正文；仅 `issue_verification.status == "passed"` 时可报告提交成功。脚本向 stdout 输出 JSON（主要字段：`status`、`plan_sha256`、`potential_duplicates`、`issue_action`、`issue_number`、`issue_url`、`issue_verification`、`non_screenshot_sha256`、`needs_screenshots` 及附件上传字段）。
+- **查重与幂等写入**：`plan` 只读查询 `potential_duplicates`（含 `open` 与 `closed`，可用 `--search-query` 覆盖默认查询）；`apply` 仅当恰有 1 条精确同标题开放 Issue 且 `title`/`labels`/`body` 与计划一致时才幂等复用（`reused`），多条或不匹配时停止。
+- **写后验证**：创建后脚本读回校验 `OPEN`、标题、完整标签与正文；仅 `issue_verification.status == "passed"` 时可报告提交成功。

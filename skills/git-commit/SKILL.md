@@ -46,10 +46,9 @@ description: 起草、创建或汇报 Angular-style 本地 Git 提交。用于�
 ## 提交主流程
 
 1. 读取 [提交信息契约](references/commit-message.md) 起草消息，在主对话以 `text` 代码围栏展示完整待用消息（仅预览至此结束，确认模式等待批准）。
-2. 完成唯一暂存并复验后，将与预览完全一致的内容写入任务专用消息文件；候选或消息变化时重新审核展示（确认模式须重新批准）。
-3. 用 Skill 校验器验证消息，记录 `git write-tree` 后运行 `git commit -F <message-file>`。若提交后 tree 与 `write-tree` 不同：允许路径内预期格式化改动需提示差异，hook 带入范围外文件则明确报告额外路径交由用户决定，不自动 amend。
-4. 以新建完整 commit hash 执行提交后消息一致性校验；失败时保留消息文件并停止，不 amend。
-5. 校验通过后删除消息文件，读取 [统计与提交回执](references/reporting.md) 按真实 Git 结果交付。
+2. 完成唯一暂存并复验后，通过 stdin 用校验器验证消息（`validate-commit-message.py --file - --mode ...`）；候选或消息变化时重新审核展示（确认模式须重新批准）。
+3. 记录 `BEFORE=$(git write-tree)` 后执行 `git commit -F - <<'EOF'`，并读取 `git rev-parse HEAD`、`git rev-parse 'HEAD^{tree}'`、`git show -s --format=%B HEAD` 与 `git show --shortstat --format= HEAD`。若提交后 tree 与 `BEFORE` 不同：允许路径内预期格式化改动需提示差异，hook 带入范围外文件则明确报告额外路径交由用户决定，不自动 amend；若 hook 改写提交信息导致与预览不一致，如实报告并停止，不自动 amend。
+4. 读取 [统计与提交回执](references/reporting.md) 按真实 Git 结果交付。
 
 ## 完成与停止条件
 

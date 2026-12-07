@@ -13,16 +13,14 @@
 
 ## 准备 helper
 
-普通本地与显式 worktree 准备（仅明确授权更新最新 base、解冲突或审查集成时追加 `--merge-latest`；大 PR 可按 [复用准备元数据](snapshot-protocol.md#复用准备元数据) 传入已校验快照）：
+普通本地与显式 worktree 准备（仅明确授权更新最新 base、解冲突或审查集成时追加 `--merge-latest`；已有 `collect --out` 文件时可传 `--pr-json <file>` 省去重复 `gh pr view`）：
 
 ```bash
-bash "<review-pr-skill-dir>/scripts/prepare-pr-branch.sh" --expected-head <head-sha> --json <pr-ref>
-bash "<review-pr-skill-dir>/scripts/prepare-pr-branch.sh" --worktree --expected-head <head-sha> --json <pr-ref>
+python3 "<review-pr-skill-dir>/scripts/prepare_pr.py" --expected-head <head-sha> --json <pr-ref>
+python3 "<review-pr-skill-dir>/scripts/prepare_pr.py" --worktree --expected-head <head-sha> --json <pr-ref>
 ```
 
-须校验 `schema_version: 2`、`status: prepared` 且 repo/number/head/base/merge-base/checkout/upstream 与快照及本地状态一致。注意区分冻结远程 `head_sha`/`review.head_sha` 与 `checkout.head_sha`（`review.mode` 为 `checkout`、`git_objects` 或 `integration`；`linked_pr_branch_reused` 仅表示准备前已关联的同名分支，不冒充本人 PR）。
-
-跨阶段复用回执前运行 `python3 "<review-pr-skill-dir>/scripts/prepare_helper_fingerprint.py"` 核对 `path`、`sha256`、`files` 与 `bundle_sha256`，任一不一致或缺失时重新准备并采集证据；`failed` 回执保留停止阶段而不自动清理。
+须校验 `status: prepared` 且 repo/number/head/base/merge-base/checkout/upstream 与快照及本地状态一致。注意区分冻结远程 `head_sha`/`review.head_sha` 与 `checkout.head_sha`（`review.mode` 为 `checkout`、`git_objects` 或 `integration`）；`failed` 回执保留现场而不自动清理。
 
 ## 普通审查、latest-base 与冲突恢复
 
