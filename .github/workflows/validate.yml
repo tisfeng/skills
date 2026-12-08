@@ -46,6 +46,3 @@ jobs:
 
       - name: Test submit-pr
         run: python3 -m unittest discover -s skills/submit-pr/tests -p 'test_*.py'
-
-      - name: Test submit-issue
-        run: python3 -m unittest discover -s skills/submit-issue/tests -p 'test_*.py'

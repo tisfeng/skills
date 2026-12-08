@@ -5,7 +5,7 @@
   <strong>English</strong>
 </p>
 
-A general-purpose collection of Agent Skills for software projects. It covers code and documentation maintenance, code review, Git commits, Issue submission, PR delivery, and worktree integration. Skills are installed with the [`skills`](https://github.com/vercel-labs/skills) CLI.
+A general-purpose collection of Agent Skills for software projects. It covers code and documentation maintenance, code review, Git commits, PR delivery, and worktree integration. Skills are installed with the [`skills`](https://github.com/vercel-labs/skills) CLI.
 
 This repository is part of the agent development workflow for [Easydict](https://github.com/tisfeng/Easydict). Easydict uses the Skills published here for day-to-day development, code review, and Git delivery.
 
@@ -17,7 +17,6 @@ This repository is part of the agent development workflow for [Easydict](https:/
 | [`git-commit`](skills/git-commit/SKILL.md) | Draft, create, or report validated Angular-style local commits | None |
 | [`review`](skills/review/SKILL.md) | Read-only review of local changes, commits, ranges, or modules for evidence-backed defects | None |
 | [`review-pr`](skills/review-pr/SKILL.md) | Review exact GitHub PR diffs, linked issues, CI, and review threads (explicit runs prepare locally and reply/resolve fixed threads by default) | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) |
-| [`submit-issue`](skills/submit-issue/SKILL.md) | Plan, check duplicates, and create or reuse a GitHub Issue with fixed bilingual templates | None |
 | [`submit-pr`](skills/submit-pr/SKILL.md) | Preflight, push, and create or reuse a GitHub PR from committed changes | [`git-commit`](skills/git-commit/SKILL.md) |
 | [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | Commit worktree changes, rebase onto the target branch, and merge locally | [`git-commit`](skills/git-commit/SKILL.md) |
 

@@ -20,20 +20,13 @@ PUBLIC_SKILL_NAMES = sorted(entry.parent.name for entry in (REPOSITORY_ROOT / "s
 FAKE_GH_SH = r'''#!/bin/sh
 case "$1 $2" in
   "api graphql")
-    case "$*" in
-      *hasIssuesEnabled*)
-        printf '%s\n' '{"data":{"repository":{"nameWithOwner":"acme/project","isFork":false,"isArchived":false,"hasIssuesEnabled":true,"labels":{"nodes":[{"name":"bug"},{"name":"enhancement"},{"name":"dev"}],"pageInfo":{"hasNextPage":false}},"parent":null}}}'
-        ;;
-      *)
-        head="${FAKE_GH_HEAD:-head-1}"
-        printf '{"data":{"repository":{"pullRequest":{"id":"PR_1","number":42,"url":"https://github.com/owner/repo/pull/42","title":"Portable snapshot","body":"","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","updatedAt":"2026-12-07T00:00:00Z","author":{"login":"owner"},"baseRefName":"main","baseRefOid":"base-1","headRefName":"portable","headRefOid":"%s","isCrossRepository":false,"headRepository":{"name":"repo","nameWithOwner":"owner/repo"},"headRepositoryOwner":{"login":"owner"},"files":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"commits":{"nodes":[]},"closingIssuesReferences":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"comments":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviews":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"headRollup":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"nodes":[]}}}}]}}}}}' "$head" "$head"
-        ;;
-    esac
+    head="${FAKE_GH_HEAD:-head-1}"
+    printf '{"data":{"repository":{"pullRequest":{"id":"PR_1","number":42,"url":"https://github.com/owner/repo/pull/42","title":"Portable snapshot","body":"","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","updatedAt":"2026-12-07T00:00:00Z","author":{"login":"owner"},"baseRefName":"main","baseRefOid":"base-1","headRefName":"portable","headRefOid":"%s","isCrossRepository":false,"headRepository":{"name":"repo","nameWithOwner":"owner/repo"},"headRepositoryOwner":{"login":"owner"},"files":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"commits":{"nodes":[]},"closingIssuesReferences":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"comments":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviews":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"headRollup":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"nodes":[]}}}}]}}}}}' "$head" "$head"
     ;;
   "repo view")
     printf '%s\n' '{"nameWithOwner":"acme/project","defaultBranchRef":{"name":"main"},"isFork":false,"parent":null,"viewerPermission":"WRITE"}'
     ;;
-  "pr list"|"issue list")
+  "pr list")
     printf '[]\n'
     ;;
   *)
@@ -185,26 +178,6 @@ class SkillPortabilityTests(unittest.TestCase):
         self.assertEqual(self._git(self.project, "status", "--porcelain=v1").stdout, status_before)
         git_commit_after = {p.relative_to(self.skills / "git-commit"): p.read_bytes() for p in (self.skills / "git-commit").rglob("*") if p.is_file()}
         self.assertEqual(git_commit_after, git_commit_before, "Helpers must not write __pycache__ into sibling git-commit")
-
-    def test_copied_submit_issue_runs_standalone_in_git_and_non_git(self) -> None:
-        standalone = self.root / "standalone-submit-issue" / "submit-issue"
-        shutil.copytree(REPOSITORY_ROOT / "skills" / "submit-issue", standalone, ignore=shutil.ignore_patterns("__pycache__"))
-        res_git = self.execute(
-            str(standalone / "scripts" / "submit_issue.py"), "plan",
-            "--repo-root", str(self.project), "--kind", "bug", "--title", "🐞 Portable bug",
-            "--description", "Desc", "--reproducible", "Yes", "--steps", "1. Run", "--expected", "Works", "--environment", "macOS",
-            cwd=self.project,
-        )
-        self.assertEqual(res_git.returncode, 0, res_git.stderr)
-        self.assertEqual(json.loads(res_git.stdout)["labels"], ["bug"])
-
-        res_nongit = self.execute(
-            str(standalone / "scripts" / "submit_issue.py"), "plan",
-            "--repo", "acme/project", "--kind", "dev", "--title", "dev: Non-git test",
-            "--context", "Ctx", "--scope", "Scope", cwd=self.root,
-        )
-        self.assertEqual(res_nongit.returncode, 0, res_nongit.stderr)
-        self.assertEqual(json.loads(res_nongit.stdout)["labels"], ["dev"])
 
 
 if __name__ == "__main__":
