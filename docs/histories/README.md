@@ -1,18 +1,17 @@
 # 变更历史
 
-本目录保存执行模式下重要任务的变更记录：
+本目录保存重要任务的变更记录：
 
 - `YYYY-MM/`：按完成月份归档的历史记录。
-- `template.md`：新记录模板。
+- `template.md`：记录模板。
 
 ## 触发条件与归档
 
-- 满足以下任一条件且最终产生仓库差异时，在 `YYYY-MM/` 使用 [`template.md`](template.md) 记录结果：
+- 满足以下任一条件且最终产生仓库差异时，在 `YYYY-MM/` 基于 [`template.md`](template.md) 记录结果（保留必填字段与章节顺序）：
   - 创建了执行计划（`docs/exec-plans/`）；
-  - 涉及跨模块改动、架构/工程配置决策或复杂排障；
-  - 用户明确要求记录 history。
-- 常规小改动（单模块局部修复、文案/格式微调等）无需创建 history，直接由结构化的 Git commit message 承载。
-- 新记录从当前模板创建，保留模板中的必填字段、章节和顺序；显式提交既有 staged 内容不反向要求补写 history。
+  - 涉及跨模块架构或工程配置决策；
+  - 复杂排障或用户明确要求记录 history。
+- 常规改动（单模块局部修复、文案/格式微调等）无需创建 history，直接由结构化 Git commit message 承载；显式提交既有 staged 内容不反向要求补写 history。
 
 ## 命名与 slug
 
@@ -22,4 +21,4 @@
 ## 内容与交付
 
 - history 记录已落地结果与关键决策，不复制完整对话；存在 plan 时链接归档后的 plan。
-- 计划时机、生命周期和内容要求见 [`../exec-plans/README.md`](../exec-plans/README.md)。
+- 计划触发条件与归档规范见 [`../exec-plans/README.md`](../exec-plans/README.md)。
