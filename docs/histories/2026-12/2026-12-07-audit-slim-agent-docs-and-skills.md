@@ -2,7 +2,6 @@
 
 - 日期：2026-12-07
 - 状态：completed
-- 关联计划：[审计并精简 Agent 文档与 Skills 并下沉机械检查](../../exec-plans/completed/2026-12/2026-12-07-audit-slim-agent-docs-and-skills.md)
 
 ## 执行上下文
 

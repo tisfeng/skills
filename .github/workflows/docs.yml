@@ -5,11 +5,9 @@ on:
     branches:
       - "**"
     paths:
-      - "docs/exec-plans/**"
       - "docs/histories/**"
   pull_request:
     paths:
-      - "docs/exec-plans/**"
       - "docs/histories/**"
 
 permissions:

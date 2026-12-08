@@ -12,10 +12,10 @@
 
 用户要求修改、修复、更新、实现或执行时，按以下顺序推进：
 
-1. **执行前**：按任务路由只读当前任务所需规则；多步骤、跨模块或高风险任务按 [`docs/exec-plans/README.md`](docs/exec-plans/README.md) 创建执行计划。
+1. **执行前**：按任务路由只读当前任务所需规则；多步骤、跨模块或高风险任务按 [`docs/histories/README.md`](docs/histories/README.md) 在 `docs/histories/active/` 创建进行中记录。
 2. **实现与验证**：完成范围内修改并运行风险匹配的验证；失败时修复后重新验证。
 3. **Review**：修改脚本、校验器、CI 或 Skill 核心安全边界后，使用 [`review`](.agents/skills/review/SKILL.md) 审查并在修复有效 finding 后复验复审；纯文案、排版或简单低风险改动除外。
-4. **交付**：满足 [`docs/histories/README.md`](docs/histories/README.md) 条件时记录 history 并归档 plan；常规改动由结构化 Git commit message 承载。必要验证和适用 Review 通过后自动创建本地提交（用户明确要求不提交或无差异时除外）。
+4. **交付**：满足 [`docs/histories/README.md`](docs/histories/README.md) 条件时完成并归档至 `docs/histories/YYYY-MM/`；常规改动由结构化 Git commit message 承载。必要验证和适用 Review 通过后自动创建本地提交（用户明确要求不提交或无差异时除外）。
 
 ### 通用规则
 
@@ -27,7 +27,7 @@
 ## 任务路由
 
 - 验证与测试：[`build-and-test.md`](docs/agents/build-and-test.md)
-- 计划与变更历史：[`exec-plans/README.md`](docs/exec-plans/README.md)、[`histories/README.md`](docs/histories/README.md)
+- 历史记录：[`histories/README.md`](docs/histories/README.md)
 - Skill 源码资产与边界：[`skills.md`](docs/agents/skills.md)
 - 代码质量、依赖、CLI 与文档规范：[`coding-guidelines.md`](docs/agents/coding-guidelines.md)
 - 版本发布流程：[`release/README.md`](release/README.md)

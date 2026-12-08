@@ -2,7 +2,6 @@
 
 - 日期：2026-12-08
 - 状态：completed
-- 关联计划：[全面审计并重构 Agent 治理文档与 Skills](../../exec-plans/completed/2026-12/2026-12-08-debloat-agent-docs-and-skills.md)
 
 ## 执行上下文
 

@@ -2,7 +2,6 @@
 
 - 日期：2026-12-07
 - 状态：completed
-- 关联计划：[改进 review-pr 审查流程并支持 Co-authored-by](../../exec-plans/completed/2026-12/2026-12-07-improve-review-pr-and-co-author.md)
 
 ## 执行上下文
 

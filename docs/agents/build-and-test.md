@@ -11,7 +11,7 @@
 
 - 每次变更运行：
   - `git diff --check`
-  - `python3 -B scripts/validate-skills.py`（需 Python 3.10+；覆盖 frontmatter、`.agents/skills/` 链接、`README` 目录、Markdown 路径与 `#anchor`、plan/history 命名与归档目录、冲突标记、行尾空白、本机路径、AI 作者头、废弃路径引用及 Python/Shell/JSON 语法）
+  - `python3 -B scripts/validate-skills.py`（需 Python 3.10+；覆盖 frontmatter、`.agents/skills/` 链接、`README` 目录、Markdown 路径与 `#anchor`、history 命名与归档目录、冲突标记、行尾空白、本机路径、AI 作者头、废弃路径引用及 Python/Shell/JSON 语法）
 - 修改 Skill 脚本、依赖、资源或测试时，运行受影响的 `skills/*/tests` 与 `tests/` 单元测试（含 `tests/test_skill_portability.py` 隔离消费者回归）。
 
 纯治理文档不进入 Skill 安装载荷；静态校验与可移植性单测不替代真实 Agent 对规则的端到端执行。

@@ -2,7 +2,6 @@
 
 - 日期：2026-12-04
 - 状态：completed
-- 关联计划：[执行计划](../../exec-plans/completed/2026-12/2026-12-04-add-submit-issue.md)
 
 ## 执行上下文
 

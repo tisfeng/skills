@@ -2,7 +2,6 @@
 
 - 日期：2026-12-06
 - 状态：completed
-- 关联计划：[重构 submit-pr 执行边界与测试架构（方案 B）](../../exec-plans/completed/2026-12/2026-12-06-submit-pr-perf-simplify.md)
 
 ## 执行上下文
 

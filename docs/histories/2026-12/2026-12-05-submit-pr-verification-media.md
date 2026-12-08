@@ -2,7 +2,6 @@
 
 - 日期：2026-12-05
 - 状态：completed
-- 关联计划：[支持 PR 验证截图与录屏](../../exec-plans/completed/2026-12/2026-12-05-submit-pr-verification-media.md)
 
 ## 执行上下文
 

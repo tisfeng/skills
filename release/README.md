@@ -25,7 +25,7 @@
    - tag peeled SHA 与发布提交一致；
    - GitHub Release 标题等于 `vX.Y.Z`，且正文与该 tag 内 changelog 一致；
    - 固定 tag 的 Skills 隔离安装正常。
-5. 补全验证记录、归档计划并提交 push 发布记录（记录提交可晚于 tag，不为容纳记录移动 tag）。
+5. 补全验证记录，按需在 `docs/histories/` 或提交记录中保留验收结果并 push（记录提交可晚于 tag，不为容纳记录移动 tag）。
 
 ## 故障恢复
 

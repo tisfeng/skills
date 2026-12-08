@@ -5,7 +5,7 @@
 ## 内容规范
 
 - 以 `## 更新内容` 开头，用中文列出主要结果（默认 1–3 条，同类合并）；每条以“新增、修复、优化、补齐”等动词开头，简明写清变化即可（不兼容变更须说明影响与操作）。
-- 省略实现步骤、校验过程、无变化声明、提交清单、CI 日志与 plan/history 内容。
+- 省略实现步骤、校验过程、无变化声明、提交清单、CI 日志与 history 内容。
 - 末尾保留 `**Full Changelog**: https://github.com/tisfeng/skills/compare/v<prev>...vX.Y.Z`。
 - 不在正文重复版本标题（GitHub Release 标题固定为 `vX.Y.Z`）。
 

@@ -1,24 +1,24 @@
-# 变更历史
+# 变更历史与任务记录
 
-本目录保存重要任务的变更记录：
+本目录统一承载重要任务的执行计划与最终变更记录：
 
-- `YYYY-MM/`：按完成月份归档的历史记录。
+- `active/`：多步骤、跨模块或高风险任务的进行中记录（`状态：active`）；完成后直接原地更新结果并移入 `YYYY-MM/`。
+- `YYYY-MM/`：按文件名前缀月份归档的重要变更记录（`状态：completed`；跨月完成时将文件名前缀更新为完成日期，或按原创建月份归档）。
 - `template.md`：记录模板。
 
 ## 触发条件与归档
 
-- 满足以下任一条件且最终产生仓库差异时，在 `YYYY-MM/` 基于 [`template.md`](template.md) 记录结果（保留必填字段与章节顺序）：
-  - 创建了执行计划（`docs/exec-plans/`）；
-  - 涉及跨模块架构或工程配置决策；
-  - 复杂排障或用户明确要求记录 history。
-- 常规改动（单模块局部修复、文案/格式微调等）无需创建 history，直接由结构化 Git commit message 承载；显式提交既有 staged 内容不反向要求补写 history。
+- 满足以下任一条件且最终产生仓库差异时，基于 [`template.md`](template.md) 记录（保留必填字段与章节顺序）：
+  - 需分步追踪的多步骤、跨模块或高风险任务（执行前写入 `active/`，完成后更新并移入 `YYYY-MM/`）；
+  - 事前未建进行中记录的跨模块架构/工程配置决策、复杂排障或用户明确要求留档的任务（交付前写入 `YYYY-MM/`）。
+- 常规改动（单模块修复、文案/格式微调、例行发版等）无需建档，直接由结构化 Git commit message 与 `release/changelog/` 承载；显式提交既有 staged 内容不反向要求补写。
+- 仅方案分析、解释或评估时只在回复中输出，不写入 `active/`。
 
 ## 命名与 slug
 
-- 记录与计划共用 `YYYY-MM-DD-<slug>.md` 文件名（小写 kebab-case；完整标准标识可保留点号如 `release-0.1.1`、`upgrade-skills-v0.3.8`），同一任务共享 slug 并跨轮复用。
+- 文件名统一为 `YYYY-MM-DD-<slug>.md`（小写 kebab-case；标准标识可保留点号如 `release-0.1.1`、`upgrade-skills-v0.3.8`），同一任务共享 slug。
 - 文件名合法性与归档月份目录由 [`scripts/validate-skills.py`](../../scripts/validate-skills.py) 强制校验。
 
-## 内容与交付
+## 内容要求
 
-- history 记录已落地结果与关键决策，不复制完整对话；存在 plan 时链接归档后的 plan。
-- 计划触发条件与归档规范见 [`../exec-plans/README.md`](../exec-plans/README.md)。
+- 记录目标与范围、计划/实际变更、关键决策与依据、验证及交付结果，不复制完整对话。

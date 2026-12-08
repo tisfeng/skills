@@ -31,7 +31,7 @@ AGENT_AUTHOR_RE = re.compile(
     re.IGNORECASE,
 )
 SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules"}
-RECORD_META = {"README.md", "template.md", "templates.md"}
+RECORD_META = {"README.md", "template.md"}
 
 
 def required_frontmatter_scalar(frontmatter: str, field: str, label: str) -> tuple[str | None, list[str]]:
@@ -220,12 +220,11 @@ def validate_current_doc_links(repository_root: Path = REPOSITORY_ROOT, *, ancho
     candidates: list[Path] = []
     if (agents := repository_root / "AGENTS.md").is_file():
         candidates.append(agents)
-    for folder in ("docs/agents", "docs/design-docs", "docs/exec-plans/active", "release", "tests"):
+    for folder in ("docs/agents", "docs/design-docs", "docs/histories/active", "release", "tests"):
         if (root := repository_root / folder).is_dir():
             candidates.extend(sorted(root.rglob("*.md")))
-    for folder in ("docs/exec-plans", "docs/histories"):
-        if (root := repository_root / folder).is_dir():
-            candidates.extend(sorted(root.glob("*.md")))
+    if (histories_root := repository_root / "docs" / "histories").is_dir():
+        candidates.extend(sorted(histories_root.glob("*.md")))
     errors: list[str] = []
     for md in candidates:
         errors.extend(validate_markdown_links(md, repository_root=repository_root, anchor_cache=anchor_cache))
@@ -234,22 +233,30 @@ def validate_current_doc_links(repository_root: Path = REPOSITORY_ROOT, *, ancho
 
 def validate_plan_and_history_paths(repository_root: Path = REPOSITORY_ROOT) -> list[str]:
     errors: list[str] = []
-    for root, require_month in (
-        (repository_root / "docs" / "exec-plans" / "active", False),
-        (repository_root / "docs" / "exec-plans" / "completed", True),
-        (repository_root / "docs" / "histories", True),
-    ):
-        if not root.is_dir():
-            continue
-        for path in sorted(root.rglob("*.md")):
+    histories_root = repository_root / "docs" / "histories"
+    active_root = histories_root / "active"
+
+    if active_root.is_dir():
+        for path in sorted(active_root.rglob("*.md")):
             if path.name in RECORD_META:
+                continue
+            rel = path.relative_to(repository_root)
+            if RECORD_FILENAME_RE.match(path.name) is None:
+                errors.append(f"{rel}: invalid history filename")
+
+    if histories_root.is_dir():
+        for path in sorted(histories_root.rglob("*.md")):
+            if path.name in RECORD_META:
+                continue
+            rel_hist = path.relative_to(histories_root)
+            if rel_hist.parts[0] == "active":
                 continue
             rel = path.relative_to(repository_root)
             m = RECORD_FILENAME_RE.match(path.name)
             if m is None:
-                errors.append(f"{rel}: invalid plan/history filename")
-            elif require_month and path.parent.name != m.group("month"):
-                errors.append(f"{rel}: archive directory {path.parent.name!r} does not match filename month {m.group('month')!r}")
+                errors.append(f"{rel}: invalid history filename")
+            elif len(rel_hist.parts) != 2 or rel_hist.parts[0] != m.group("month"):
+                errors.append(f"{rel}: must be archived directly under docs/histories/{m.group('month')}/")
     return errors
 
 
@@ -270,9 +277,11 @@ def validate_repo_tree(repository_root: Path = REPOSITORY_ROOT, *, check_syntax:
     errors: list[str] = []
     if (repository_root / "docs" / "release").exists():
         errors.append("docs/release: obsolete directory must not exist")
+    if (repository_root / "docs" / "exec-plans").exists():
+        errors.append("docs/exec-plans: obsolete directory must not exist; use docs/histories/")
 
     allowed_skill_roots = ((repository_root / "skills").resolve(), (repository_root / ".agents" / "skills").resolve())
-    obsolete_roots = {("AGENTS.md",), ("docs", "exec-plans", "README.md"), ("docs", "histories", "README.md")}
+    obsolete_roots = {("AGENTS.md",), ("docs", "histories", "README.md"), ("docs", "histories", "template.md")}
     bash_bin = shutil.which("bash") if check_syntax else None
 
     for path in _walk_files(repository_root):
@@ -315,17 +324,16 @@ def validate_repo_tree(repository_root: Path = REPOSITORY_ROOT, *, check_syntax:
 
         in_obsolete_scope = (
             rel.parts in obsolete_roots
-            or rel.parts[:2] in {("docs", "agents"), ("release",)}
+            or rel.parts[:2] in {("docs", "agents"), ("docs", "design-docs"), ("release",)}
         ) and path.suffix == ".md"
-        if in_obsolete_scope and "docs/release" in text:
-            for lineno, line in enumerate(lines, start=1):
-                if "docs/release" in line:
-                    errors.append(f"{rel}:{lineno}: obsolete docs/release reference")
+        if in_obsolete_scope:
+            for obsolete_ref in ("docs/release", "docs/exec-plans"):
+                if obsolete_ref in text:
+                    for lineno, line in enumerate(lines, start=1):
+                        if obsolete_ref in line:
+                            errors.append(f"{rel}:{lineno}: obsolete {obsolete_ref} reference")
 
-        in_archived = (
-            rel.parts[:3] == ("docs", "exec-plans", "completed")
-            or (rel.parts[:2] == ("docs", "histories") and len(rel.parts) >= 3 and rel.parts[2].startswith("20"))
-        )
+        in_archived = rel.parts[:2] == ("docs", "histories") and len(rel.parts) >= 3 and rel.parts[2].startswith("20")
         in_tests = (rel.parts[:1] == ("skills",) and "tests" in rel.parts) or rel.parts[:1] == ("tests",)
         if not in_archived and not in_tests and LOCAL_PATH_RE.search(text):
             for lineno, line in enumerate(lines, start=1):

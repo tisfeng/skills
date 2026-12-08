@@ -2,7 +2,6 @@
 
 - 日期：2026-12-07
 - 状态：completed
-- 关联计划：[精简并加速 Skills 仓库](../../exec-plans/completed/2026-12/2026-12-07-slim-and-accelerate-skills.md)
 
 ## 执行上下文
 
