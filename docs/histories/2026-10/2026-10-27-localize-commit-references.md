@@ -2,7 +2,6 @@
 
 - 日期：2026-10-27
 - 状态：completed
-- 关联计划：[按语言区块保留提交引用](../../exec-plans/completed/2026-10/2026-10-27-localize-commit-references.md)
 
 ## 执行上下文
 

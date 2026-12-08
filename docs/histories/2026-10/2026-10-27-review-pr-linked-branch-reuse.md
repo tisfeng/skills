@@ -2,7 +2,6 @@
 
 - 日期：2026-10-27
 - 状态：completed
-- 关联计划：[执行计划](../../exec-plans/completed/2026-10/2026-10-27-review-pr-linked-branch-reuse.md)
 
 ## 执行上下文
 

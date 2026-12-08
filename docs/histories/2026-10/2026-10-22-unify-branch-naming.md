@@ -2,7 +2,6 @@
 
 - 日期：2026-10-22
 - 状态：completed
-- 关联计划：[执行计划](../../exec-plans/completed/2026-10/2026-10-22-unify-branch-naming.md)
 
 ## 执行上下文
 
