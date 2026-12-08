@@ -2,7 +2,6 @@
 
 - 日期：2026-11-11
 - 状态：completed
-- 关联计划：[执行计划](../../exec-plans/completed/2026-11/2026-11-11-submit-pr-cli-screenshot-creation.md)
 
 ## 执行上下文
 
