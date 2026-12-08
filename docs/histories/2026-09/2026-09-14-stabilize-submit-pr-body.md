@@ -2,7 +2,6 @@
 
 - 日期：2026-09-14
 - 状态：completed
-- 关联计划：[固定 submit-pr 正文结构](../../exec-plans/completed/2026-09/2026-09-14-stabilize-submit-pr-body.md)
 
 ## 目标
 

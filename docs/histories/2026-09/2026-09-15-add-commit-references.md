@@ -2,7 +2,6 @@
 
 - 日期：2026-09-15
 - 状态：completed
-- 关联计划：[`2026-09-15-add-commit-references.md`](../../exec-plans/completed/2026-09/2026-09-15-add-commit-references.md)
 
 ## 目标
 

@@ -2,7 +2,6 @@
 
 - 日期：2026-09-27
 - 状态：completed
-- 关联计划：[版本 changelog 发布流程](../../exec-plans/completed/2026-09/2026-09-27-require-release-changelog.md)
 
 ## 执行上下文
 

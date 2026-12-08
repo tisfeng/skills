@@ -2,7 +2,6 @@
 
 - 日期：2026-09-15
 - 状态：completed
-- 关联计划：[`2026-09-15-localize-commit-body-labels.md`](../../exec-plans/completed/2026-09/2026-09-15-localize-commit-body-labels.md)
 
 ## 目标
 

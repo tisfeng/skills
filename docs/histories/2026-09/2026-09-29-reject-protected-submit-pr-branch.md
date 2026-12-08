@@ -2,7 +2,6 @@
 
 - 日期：2026-09-29
 - 状态：completed
-- 关联计划：[执行计划](../../exec-plans/completed/2026-09/2026-09-29-reject-protected-submit-pr-branch.md)
 
 ## 执行上下文
 

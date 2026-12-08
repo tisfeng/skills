@@ -2,7 +2,6 @@
 
 - 日期：2026-09-11
 - 状态：completed
-- 关联计划：[`docs/exec-plans/completed/2026-09/2026-09-11-remove-codex-agents.md`](../../exec-plans/completed/2026-09/2026-09-11-remove-codex-agents.md)
 
 ## 目标
 

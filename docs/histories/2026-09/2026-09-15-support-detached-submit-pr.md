@@ -2,7 +2,6 @@
 
 - 日期：2026-09-15
 - 状态：completed
-- 关联计划：[支持 detached checkout 提交 PR](../../exec-plans/completed/2026-09/2026-09-15-support-detached-submit-pr.md)
 
 ## 目标
 

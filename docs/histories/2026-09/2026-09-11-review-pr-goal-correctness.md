@@ -28,7 +28,3 @@
 
 上述测试使用本地 fixture，不证明真实 GitHub API 端到端运行、真实 PR 审查效果或固定耗时收益。
 没有操作真实 PR、push、发布版本或更新全局配置。
-
-## 关联计划
-
-[PR 功能目标审查](../../exec-plans/completed/2026-09/2026-09-11-review-pr-goal-correctness.md)
