@@ -176,7 +176,9 @@ class RepositoryValidationTests(unittest.TestCase):
             "# Created by Claude\nprint('ok')\n",
             encoding="utf-8",
         )
+        (self.root / ".git").write_text("gitdir: /Users/alice/repo/.git/worktrees/demo\n", encoding="utf-8")
         hygiene_errors = validate_skills.validate_repo_hygiene(self.root)
+        self.assertFalse(any(e.startswith(".git:") for e in hygiene_errors), hygiene_errors)
         self.assertTrue(any("docs/exec-plans: obsolete directory" in e for e in hygiene_errors), hygiene_errors)
         self.assertTrue(any("trailing whitespace" in e for e in hygiene_errors), hygiene_errors)
         self.assertEqual(

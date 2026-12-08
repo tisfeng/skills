@@ -266,6 +266,8 @@ def _walk_files(repository_root: Path) -> list[Path]:
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         root_path = Path(root)
         for name in sorted(names):
+            if name in SKIP_DIRS:
+                continue
             p = root_path / name
             if not p.is_symlink():
                 files.append(p)
