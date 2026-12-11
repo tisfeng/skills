@@ -28,7 +28,7 @@ PR 正文只使用自带[固定模板](assets/pull_request_template.md)，禁止
    - 默认/`draft`/`update` 模式若有 unstaged 或 untracked 内容时停止（不运行 `git add`）；仅 staged 非空时按宿主规则先用 `git-commit` 提交；工作树干净时直接继续。
 5. 运行只读 `inspect`（通过 `gh pr view` 读取远程当前 `title`、`body`、`updatedAt`、`commits` 与 `files`）确认分支是否已关联开放 PR：
    - **无开放 PR（新建流程）**：`update` 显式模式在此停止；否则核查关联 Issue/PR，按[验证附件交付](references/workflow.md#验证附件交付)准备脱敏媒体材料，运行 `plan` 展示语言来源与完整预览（用户要求确认或暂缓时停止），再以相同参数及 `--expected-head-sha` 运行 `apply`（`draft` 加 `--draft`）。
-   - **已有开放 PR（`update` 流程）**：按[已有 PR 更新与漂移检查](references/workflow.md#已有-pr-更新与漂移检查)执行推送前描述漂移检查与远程媒体保护；运行 `plan --update-existing` 预览 `body_diff`（无实质漂移时确认仅推代码；用户要求确认或暂缓时停止）；再以相同参数及 `--expected-head-sha`、`--expected-base-sha`、`--expected-pr-updated-at`、`--expected-pr-body-sha256`、`--expected-pr-title`（使用 `--body-file` 时加 `--expected-new-body-sha256`）运行 `apply --update-existing`，并在完成后复核推送后远程状态无残留漂移。
+   - **已有开放 PR（`update` 流程）**：按[已有 PR 更新与漂移检查](references/workflow.md#已有-pr-更新与漂移检查)执行推送前描述漂移检查与远程媒体保护；有正文改动时基于 `inspect` 远程原文做最小编辑并通过 `--body-file <path|->` 传入，运行 `plan --update-existing` 预览 `body_diff`（无实质漂移时仅推代码；用户要求确认或暂缓时停止），再带并发锁参数运行 `apply --update-existing` 并复核写后远程状态。
 6. 若有建后补传媒体，按[验证附件交付](references/workflow.md#验证附件交付)在网页上传并更新正文。报告 PR URL、base/head 仓库与分支、head SHA、Draft、分支/push/PR 动作、漂移检查与更新摘要、附件结果及本轮新建提交的 `git-commit` 回执。
 
 ## 安全红线

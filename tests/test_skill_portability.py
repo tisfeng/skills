@@ -206,9 +206,11 @@ class SkillPortabilityTests(unittest.TestCase):
         self.assertEqual(insp_data["remote_pr"]["updatedAt"], "2026-12-11T00:00:00Z")
         self.assertIn("Old from pr view.", insp_data["remote_pr"]["body"])
 
+        updated_body = insp_data["remote_pr"]["body"].replace("Old from pr view.", "Updated.")
         uplan = self.execute(
             str(self.skills / "submit-pr" / "scripts" / "submit_pr.py"), "plan",
-            "--update-existing", "--repo-root", str(self.project), "--changes", "Updated.", env=open_env, cwd=self.project,
+            "--update-existing", "--repo-root", str(self.project), "--body-file", "-",
+            env=open_env, cwd=self.project, stdin_text=updated_body,
         )
         self.assertEqual(uplan.returncode, 0, uplan.stderr)
         uplan_data = json.loads(uplan.stdout)

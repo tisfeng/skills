@@ -46,21 +46,8 @@ SECTION_HEADING_KEYS = {
     "截图 / screenshots": "media",
     "验证附件 / verification media": "media",
 }
-REPLACEABLE_SECTIONS = ("context", "changes", "issues", "verification")
 FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 HEADING2_RE = re.compile(r"^ {0,3}##(?:[ \t]+(.*?))?[ \t]*$")
-BLOCKQUOTE_RE = re.compile(r"^ {0,3}> ?")
-COMMENT_BLOCK_START_RE = re.compile(r"^ {0,3}<!--")
-THEMATIC_BREAK_RE = re.compile(r"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$")
-LIST_ITEM_RE = re.compile(r"^( {0,3}(?:[-+*]|\d{1,9}[.)]))(?:([ \t]+)|$)")
-LIST_INTERRUPT_RE = re.compile(r"^ {0,3}(?:[-+*]|1[.)])[ \t]")
-REF_DEF_LINE1_RE = re.compile(
-    r"^ {0,3}\[([^\]\\]*(?:\\.[^\]\\]*)*)\]:[ \t]*(?:<([^\n<>]*)>|([^\s<>]+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$"
-)
-REF_DEF_WRAP_RE = re.compile(
-    r"^ {0,3}\[([^\]\\]*(?:\\.[^\]\\]*)*)\]:[ \t]*\n[ \t]*(?:<([^\n<>]*)>|([^\s<>]+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$"
-)
 BACKTICK_TOKEN_RE = re.compile(r"`([^`\n]+)`")
 PATH_SUFFIX_RE = re.compile(r"\.(?:py|swift|m|mm|h|hpp|c|cpp|ts|tsx|js|jsx|md|json|ya?ml|sh|toml|txt)$", re.IGNORECASE)
 IDENT_TOKEN_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]{3,}|[A-Za-z0-9_]+\.[A-Za-z0-9_]+)$")
@@ -386,413 +373,51 @@ class ParsedPRBody:
         return {s.key: s for s in self.sections if s.key is not None}
 
 
-def _column_after(text: str, start_col: int = 0) -> int:
-    col = start_col
-    for ch in text:
-        col += (4 - (col % 4)) if ch == "\t" else 1
-    return col
-
-
-def _leading_columns(line: str) -> int:
-    col = 0
-    for ch in line:
-        if ch == " ":
-            col += 1
-        elif ch == "\t":
-            col += 4 - (col % 4)
-        else:
-            break
-    return col
-
-
-def _strip_indent_cols(line: str, cols: int) -> str:
-    col = 0
-    for i, ch in enumerate(line):
-        if ch == " ":
-            col += 1
-        elif ch == "\t":
-            tab_end = col + (4 - (col % 4))
-            if tab_end > cols:
-                return (" " * (tab_end - cols)) + line[i + 1 :]
-            col = tab_end
-        else:
-            return line[i:]
-        if col >= cols:
-            return line[i + 1 :]
-    return ""
-
-
-def _flush_gfm_paragraph(
-    p_lines: list[tuple[int, str]],
-    *,
-    allow_headings: bool,
-    ref_defs: dict[str, str] | None = None,
-    vis_blocks: list[str] | None = None,
-) -> list[tuple[int, str, bool, str]]:
-    if not p_lines:
-        return []
-    out: list[tuple[int, str, bool, str]] = []
-    def_idx = 0
-    # GFM link reference definitions can only appear before paragraph prose, not interrupting prose lines.
-    if ref_defs is not None:
-        while def_idx < len(p_lines):
-            consumed = 0
-            m = REF_DEF_LINE1_RE.match(p_lines[def_idx][1])
-            if m and m.group(1).strip():
-                consumed = 1
-            elif def_idx + 1 < len(p_lines):
-                wm = REF_DEF_WRAP_RE.match(f"{p_lines[def_idx][1]}\n{p_lines[def_idx + 1][1]}")
-                if wm and wm.group(1).strip():
-                    m = wm
-                    consumed = 2
-            if not consumed or m is None:
-                break
-            key = " ".join(m.group(1).split()).casefold()
-            dest = m.group(2) if m.group(2) is not None else m.group(3)
-            # GFM gives precedence to the first matching link reference definition.
-            ref_defs.setdefault(key, dest)
-            for k in range(def_idx, def_idx + consumed):
-                off_k, ln_k = p_lines[k]
-                out.append((off_k, ln_k, allow_headings, ""))
-            def_idx += consumed
-
-    rem = p_lines[def_idx:]
-    if not rem:
-        return out
-
-    # Scan remaining consecutive paragraph lines together so multi-line inline code spans hide `<!--`.
-    para_text = "\n".join(line for _, line in rem)
-    vis_per_line: list[list[str]] = [[] for _ in rem]
-    cur_line = 0
-
-    def advance(chunk: str, *, emit: bool) -> None:
-        nonlocal cur_line
-        parts = chunk.split("\n")
-        if emit:
-            if parts[0]:
-                vis_per_line[cur_line].append(parts[0])
-            for part in parts[1:]:
-                cur_line += 1
-                if part:
-                    vis_per_line[cur_line].append(part)
-        else:
-            # Preserve token boundaries so skipped inline comments/code spans cannot glue `!` to `[...]`.
-            vis_per_line[cur_line].append("\x00")
-            cur_line += len(parts) - 1
-            if len(parts) > 1:
-                vis_per_line[cur_line].append("\x00")
-
-    pos = 0
-    n = len(para_text)
-    while pos < n:
-        ch = para_text[pos]
-        if ch == "\\" and pos + 1 < n:
-            advance(para_text[pos : pos + 2], emit=True)
-            pos += 2
-        elif ch == "`":
-            run = 1
-            while pos + run < n and para_text[pos + run] == "`":
-                run += 1
-            close = re.search(rf"(?<!`){'`' * run}(?!`)", para_text[pos + run:])
-            if close:
-                end_pos = pos + run + close.end()
-                advance(para_text[pos:end_pos], emit=False)
-                pos = end_pos
-            else:
-                advance(para_text[pos : pos + run], emit=True)
-                pos += run
-        elif para_text.startswith("<!--", pos):
-            end = para_text.find("-->", pos + 4)
-            if end != -1:
-                advance(para_text[pos : end + 3], emit=False)
-                pos = end + 3
-            else:
-                advance("<!--", emit=True)
-                pos += 4
-        else:
-            nxt_tick = para_text.find("`", pos)
-            nxt_cmt = para_text.find("<!--", pos)
-            nxt_esc = para_text.find("\\", pos)
-            candidates = [i for i in (nxt_tick, nxt_cmt, nxt_esc) if i != -1]
-            stop = min(candidates) if candidates else n
-            if stop == pos:
-                advance(para_text[pos], emit=True)
-                pos += 1
-            else:
-                advance(para_text[pos:stop], emit=True)
-                pos = stop
-
-    rem_vis = ["".join(parts) for parts in vis_per_line]
-    if vis_blocks is not None:
-        block_str = "\n".join(rem_vis)
-        if block_str:
-            vis_blocks.append(block_str)
-    out.extend(
-        (off, line, allow_headings, vis_str)
-        for (off, line), vis_str in zip(rem, rem_vis)
-    )
-    return out
-
-
-def _is_lazy_continuation_line(line: str) -> bool:
-    return bool(
-        line.strip()
-        and not FENCE_LINE_RE.match(line)
-        and not COMMENT_BLOCK_START_RE.match(line)
-        and not ATX_HEADING_RE.match(line)
-        and not THEMATIC_BREAK_RE.match(line)
-        and not BLOCKQUOTE_RE.match(line)
-        and not LIST_ITEM_RE.match(line)
-    )
-
-
-def _step_container_state(
-    sub_ln: str,
-    sub_fence: tuple[str, int] | None,
-    sub_comment: bool,
-    sub_para_open: bool,
-) -> tuple[tuple[str, int] | None, bool, bool]:
-    # Track inner blockquote/list block state so lazy continuation only extends real paragraphs.
-    if sub_comment:
-        return sub_fence, ("-->" not in sub_ln), False
-    if sub_fence is None:
-        while True:
-            if BLOCKQUOTE_RE.match(sub_ln):
-                sub_ln = BLOCKQUOTE_RE.sub("", sub_ln, count=1)
-                sub_para_open = False
-                continue
-            if (not sub_para_open or LIST_INTERRUPT_RE.match(sub_ln)) and (nm := LIST_ITEM_RE.match(sub_ln)):
-                m_col = _column_after(nm.group(1))
-                nws = nm.group(2) or ""
-                nws_cols = _column_after(nws, m_col) - m_col
-                c_col = m_col + 1 if not nws or nws_cols >= 5 else m_col + nws_cols
-                sub_ln = _strip_indent_cols((" " * m_col) + sub_ln[len(nm.group(1)):], c_col)
-                sub_para_open = False
-                continue
-            break
-    fm = FENCE_LINE_RE.match(sub_ln)
-    if fm and (sub_fence is not None or not (fm.group(1)[0] == "`" and "`" in sub_ln[fm.end():])):
-        marker, trailing = fm.group(1), sub_ln[fm.end():]
-        if sub_fence is None:
-            return (marker[0], len(marker)), False, False
-        if marker[0] == sub_fence[0] and len(marker) >= sub_fence[1] and not trailing.strip():
-            return None, False, False
-    if sub_fence is not None:
-        return sub_fence, False, False
-    if (
-        not sub_ln.strip()
-        or ATX_HEADING_RE.match(sub_ln)
-        or THEMATIC_BREAK_RE.match(sub_ln)
-    ):
-        return None, False, False
-    if COMMENT_BLOCK_START_RE.match(sub_ln):
-        return None, ("-->" not in sub_ln), False
-    if not sub_para_open and _leading_columns(sub_ln) >= 4:
-        return None, False, False
-    return None, False, True
-
-
-def _iter_gfm_lines_from_items(
-    items: Sequence[tuple[int, str]],
-    *,
-    allow_headings: bool = True,
-    ref_defs: dict[str, str] | None = None,
-    vis_blocks: list[str] | None = None,
-    _depth: int = 0,
-) -> Iterator[tuple[int, str, bool, str]]:
+def _iter_body_lines(body: str) -> Iterator[tuple[int, str, bool]]:
+    """Yield (offset, line_without_eol, is_visible) skipping fenced code blocks and HTML comment blocks."""
     in_fence: tuple[str, int] | None = None
     in_comment = False
-    para: list[tuple[int, str]] = []
-    idx = 0
-    total = len(items)
-
-    def flush_para() -> list[tuple[int, str, bool, str]]:
-        flushed = _flush_gfm_paragraph(para, allow_headings=allow_headings, ref_defs=ref_defs, vis_blocks=vis_blocks)
-        para.clear()
-        return flushed
-
-    while idx < total:
-        offset, line = items[idx]
+    for lm in re.finditer(r"[^\r\n]*(?:\r\n|\n|\r|$)", body):
+        chunk = lm.group(0)
+        if not chunk and lm.start() == len(body):
+            break
+        line = chunk.rstrip("\r\n")
         if in_comment:
             in_comment = "-->" not in line
-            yield offset, line, False, ""
-            idx += 1
+            yield lm.start(), line, False
             continue
-
         fm = FENCE_LINE_RE.match(line)
         if fm and (in_fence is not None or not (fm.group(1)[0] == "`" and "`" in line[fm.end():])):
             marker, trailing = fm.group(1), line[fm.end():]
             if in_fence is None:
-                yield from flush_para()
                 in_fence = (marker[0], len(marker))
-                yield offset, line, False, ""
-                idx += 1
+                yield lm.start(), line, False
                 continue
             if marker[0] == in_fence[0] and len(marker) >= in_fence[1] and not trailing.strip():
                 in_fence = None
-                yield offset, line, False, ""
-                idx += 1
+                yield lm.start(), line, False
                 continue
         if in_fence is not None:
-            yield offset, line, False, ""
-            idx += 1
+            yield lm.start(), line, False
             continue
-
-        if not line.strip():
-            yield from flush_para()
-            yield offset, line, False, ""
-            idx += 1
-            continue
-
-        if COMMENT_BLOCK_START_RE.match(line):
-            yield from flush_para()
+        if line.lstrip().startswith("<!--"):
             in_comment = "-->" not in line
-            yield offset, line, False, ""
-            idx += 1
+            yield lm.start(), line, False
             continue
-
-        if ATX_HEADING_RE.match(line):
-            yield from flush_para()
-            yield from _flush_gfm_paragraph([(offset, line)], allow_headings=allow_headings, vis_blocks=vis_blocks)
-            idx += 1
-            continue
-
-        if THEMATIC_BREAK_RE.match(line):
-            yield from flush_para()
-            yield offset, line, False, ""
-            idx += 1
-            continue
-
-        if BLOCKQUOTE_RE.match(line):
-            yield from flush_para()
-            bq_raw: list[tuple[int, str]] = []
-            inner: list[tuple[int, str]] = []
-            sub_fence: tuple[str, int] | None = None
-            sub_comment = False
-            sub_para_open = False
-            while idx < total:
-                b_off, b_ln = items[idx]
-                if BLOCKQUOTE_RE.match(b_ln):
-                    stripped = BLOCKQUOTE_RE.sub("", b_ln, count=1)
-                    bq_raw.append((b_off, b_ln))
-                    inner.append((b_off, stripped))
-                    sub_fence, sub_comment, sub_para_open = _step_container_state(stripped, sub_fence, sub_comment, sub_para_open)
-                    idx += 1
-                    continue
-                if sub_para_open and _is_lazy_continuation_line(b_ln):
-                    bq_raw.append((b_off, b_ln))
-                    inner.append((b_off, b_ln))
-                    sub_fence, sub_comment, sub_para_open = _step_container_state(b_ln, sub_fence, sub_comment, sub_para_open)
-                    idx += 1
-                    continue
-                break
-            if _depth >= 32:
-                for b_off, b_ln in bq_raw:
-                    yield b_off, b_ln, False, ""
-            else:
-                for (b_off, b_ln), (_, _, _, inner_vis) in zip(
-                    bq_raw,
-                    _iter_gfm_lines_from_items(inner, allow_headings=False, ref_defs=ref_defs, vis_blocks=vis_blocks, _depth=_depth + 1),
-                ):
-                    yield b_off, b_ln, False, inner_vis
-            continue
-
-        if not para:
-            if lm_item := LIST_ITEM_RE.match(line):
-                marker_end_col = _column_after(lm_item.group(1))
-                ws = lm_item.group(2) or ""
-                ws_cols = _column_after(ws, marker_end_col) - marker_end_col
-                content_col = marker_end_col + 1 if not ws or ws_cols >= 5 else marker_end_col + ws_cols
-                first_inner = _strip_indent_cols((" " * marker_end_col) + line[len(lm_item.group(1)):], content_col)
-                raw_lines: list[tuple[int, str]] = [(offset, line)]
-                inner_lines: list[tuple[int, str]] = [(offset, first_inner)]
-                idx += 1
-                sub_fence, sub_comment, sub_para_open = _step_container_state(first_inner, None, False, False)
-                while idx < total:
-                    nxt_off, nxt_ln = items[idx]
-                    if not nxt_ln.strip():
-                        k = idx
-                        while k < total and not items[k][1].strip():
-                            k += 1
-                        if k < total and _leading_columns(items[k][1]) >= content_col:
-                            while idx < k:
-                                raw_lines.append(items[idx])
-                                inner_lines.append((items[idx][0], ""))
-                                sub_fence, sub_comment, sub_para_open = _step_container_state("", sub_fence, sub_comment, sub_para_open)
-                                idx += 1
-                            continue
-                        break
-                    nxt_col = _leading_columns(nxt_ln)
-                    if nxt_col >= content_col:
-                        stripped = _strip_indent_cols(nxt_ln, content_col)
-                        raw_lines.append((nxt_off, nxt_ln))
-                        inner_lines.append((nxt_off, stripped))
-                        sub_fence, sub_comment, sub_para_open = _step_container_state(stripped, sub_fence, sub_comment, sub_para_open)
-                        idx += 1
-                        continue
-                    if sub_para_open and _is_lazy_continuation_line(nxt_ln):
-                        raw_lines.append((nxt_off, nxt_ln))
-                        stripped = _strip_indent_cols(nxt_ln, content_col)
-                        inner_lines.append((nxt_off, stripped))
-                        sub_fence, sub_comment, sub_para_open = _step_container_state(stripped, sub_fence, sub_comment, sub_para_open)
-                        idx += 1
-                        continue
-                    break
-
-                if _depth >= 32:
-                    for r_off, r_ln in raw_lines:
-                        yield r_off, r_ln, False, ""
-                else:
-                    for (r_off, r_ln), (_, _, _, inner_vis) in zip(
-                        raw_lines,
-                        _iter_gfm_lines_from_items(inner_lines, allow_headings=False, ref_defs=ref_defs, vis_blocks=vis_blocks, _depth=_depth + 1),
-                    ):
-                        yield r_off, r_ln, False, inner_vis
-                continue
-
-            if _leading_columns(line) >= 4:
-                yield offset, line, False, ""
-                idx += 1
-                continue
-        elif LIST_INTERRUPT_RE.match(line):
-            yield from flush_para()
-            continue
-
-        para.append((offset, line))
-        idx += 1
-
-    yield from flush_para()
-
-
-def _analyze_gfm_body(body: str) -> tuple[list[tuple[int, str, bool, str]], dict[str, str], list[str]]:
-    items = [
-        (lm.start(), lm.group(0).rstrip("\r\n"))
-        for lm in re.finditer(r"[^\r\n]*(?:\r\n|\n|\r|$)", body)
-        if lm.group(0) or lm.start() < len(body)
-    ]
-    ref_defs: dict[str, str] = {}
-    vis_blocks: list[str] = []
-    lines = list(_iter_gfm_lines_from_items(items, ref_defs=ref_defs, vis_blocks=vis_blocks))
-    return lines, ref_defs, vis_blocks
-
-
-def _iter_gfm_lines(body: str) -> Iterator[tuple[int, str, bool, str]]:
-    yield from _analyze_gfm_body(body)[0]
+        yield lm.start(), line, True
 
 
 def parse_pr_body(body: str) -> ParsedPRBody:
     matches: list[tuple[int, int, str, str, str | None]] = []
-    for offset, line, allowed, _visible in _iter_gfm_lines(body):
-        if allowed and (hm := HEADING2_RE.match(line)):
+    for offset, line, visible in _iter_body_lines(body):
+        if visible and (hm := HEADING2_RE.match(line)):
             raw_heading = hm.group(1) or ""
             title = re.sub(r"(?:^|[ \t]+)#+$", "", raw_heading).strip()
             if title:
                 key = SECTION_HEADING_KEYS.get(title.casefold())
                 matches.append((offset, offset + len(line), line, title, key))
-
     if not matches:
         return ParsedPRBody(body, (), ())
-
     preamble = body[: matches[0][0]]
     sections: list[PRSection] = []
     seen_keys: set[str] = set()
@@ -805,17 +430,6 @@ def parse_pr_body(body: str) -> ParsedPRBody:
                 dup_keys.append(key)
             seen_keys.add(key)
     return ParsedPRBody(preamble, tuple(sections), tuple(dup_keys))
-
-
-def reconstruct_pr_body(preamble: str, sections: Sequence[PRSection]) -> str:
-    return preamble + "".join(f"{s.heading_line}{s.raw_after}" for s in sections)
-
-
-def format_section_after(content: str, *, has_next: bool, eol: str = "\n") -> str:
-    cleaned = normalize_newlines(content).strip("\n").replace("\n", eol)
-    if not cleaned:
-        return (eol + eol) if has_next else eol
-    return f"{eol}{eol}{cleaned}{eol}{eol}" if has_next else f"{eol}{eol}{cleaned}{eol}"
 
 
 def extract_media_summary(media_text: str) -> dict[str, Any]:
@@ -1056,11 +670,11 @@ def ensure_commit_range(repo_root: Path, context: RepositoryContext, issue_polic
     base_ref = f"refs/remotes/{context.base_remote}/{context.base_branch}"
     if run_command(["git", "show-ref", "--verify", base_ref], cwd=repo_root, check=False).returncode != 0:
         raise SubmitPRError(f"cached base {context.base_remote}/{context.base_branch} is missing; run apply or fetch it explicitly")
-    if not is_ancestor(repo_root, base_ref, "HEAD"):
-        raise SubmitPRError(f"HEAD does not contain {context.base_remote}/{context.base_branch}; automatic merge or rebase is disabled")
     base_sha = git_out(repo_root, "rev-parse", base_ref)
     head_sha = git_out(repo_root, "rev-parse", "HEAD")
-    raw = run_command(["git", "log", "--reverse", "-z", "--format=%H%x00%s%x00%B", f"{base_ref}..HEAD"], cwd=repo_root).stdout
+    if not is_ancestor(repo_root, base_sha, head_sha):
+        raise SubmitPRError(f"HEAD does not contain {context.base_remote}/{context.base_branch}; automatic merge or rebase is disabled")
+    raw = run_command(["git", "log", "--reverse", "-z", "--format=%H%x00%s%x00%B", f"{base_sha}..{head_sha}"], cwd=repo_root).stdout
     if not raw:
         raise SubmitPRError(f"HEAD contains no commits beyond {context.base_remote}/{context.base_branch}")
     fields = [f for f in raw.split("\0")[:-1]] if raw.endswith("\0") else raw.split("\0")
@@ -1070,7 +684,7 @@ def ensure_commit_range(repo_root: Path, context: RepositoryContext, issue_polic
         if issue_policy == "forbid" and AUTO_CLOSE_RE.search(msg):
             raise SubmitPRError(f"commit {chash} contains a GitHub auto-closing Issue reference")
         commits.append({"hash": chash, "subject": subj})
-    files = git_out(repo_root, "diff", "--no-ext-diff", "--name-only", f"{base_ref}...HEAD").splitlines()
+    files = git_out(repo_root, "diff", "--no-ext-diff", "--name-only", f"{base_sha}...{head_sha}").splitlines()
     return base_sha, head_sha, commits, [f for f in files if f]
 
 
@@ -1151,36 +765,36 @@ def _list_pulls_rest(
             raise SubmitPRError(f"open PR listing exceeded 2000 results for {repository} ({head_query})")
 
 
-def _finalize_matched_prs(
-    repo_root: Path, repository: str, base: str | None, fields: str, matched: Sequence[dict[str, Any]], *, allow_multiple: bool,
+def _finalize_open_prs(
+    repo_root: Path, repository: str, base: str | None, items: Sequence[dict[str, Any]],
+    *, detailed: bool, allow_multiple: bool, from_rest: bool,
 ) -> list[dict[str, Any]]:
     if allow_multiple:
-        return [
-            {
-                "number": m.get("number"),
-                "baseRefName": (m.get("base") or {}).get("ref"),
-                "headRefOid": (m.get("head") or {}).get("sha"),
-            }
-            for m in matched
-        ]
-    if len(matched) > 1:
+        return list(items)
+    if len(items) > 1:
         if base is None:
-            bases = ", ".join(sorted({str((i.get("base") or {}).get("ref") or "?") for i in matched}))
+            bases = ", ".join(sorted({str(i.get("baseRefName") or "?") for i in items}))
             raise SubmitPRError(f"multiple open PRs exist for this head branch (bases: {bases}); pass --base or --pr")
         raise SubmitPRError("multiple open PRs exist for the same head/base")
-    if not matched:
+    if not items:
         return []
-    return [fetch_pr_view(repo_root, repository, matched[0]["number"], fields=fields)]
+    if from_rest or detailed:
+        return [fetch_pr_view(repo_root, repository, items[0]["number"], fields=PR_VIEW_FIELDS if detailed else PR_JSON_FIELDS)]
+    return [items[0]]
 
 
 def list_open_prs(
     repo_root: Path, repository: str, base: str | None, head_query: str,
     *, is_cross: bool, head_repo: str, detailed: bool = False, allow_multiple: bool = False,
 ) -> list[dict[str, Any]]:
-    fields = PR_VIEW_FIELDS if detailed else PR_JSON_FIELDS
+    def _rest_items(query: str) -> list[dict[str, Any]]:
+        return [
+            {"number": m.get("number"), "baseRefName": (m.get("base") or {}).get("ref"), "headRefOid": (m.get("head") or {}).get("sha")}
+            for m in _list_pulls_rest(repo_root, repository, base, query, head_repo=head_repo)
+        ]
+
     if is_cross:
-        matched = _list_pulls_rest(repo_root, repository, base, head_query, head_repo=head_repo)
-        return _finalize_matched_prs(repo_root, repository, base, fields, matched, allow_multiple=allow_multiple)
+        return _finalize_open_prs(repo_root, repository, base, _rest_items(head_query), detailed=detailed, allow_multiple=allow_multiple, from_rest=True)
 
     list_cmd = [
         "gh", "pr", "list", "--repo", repository, "--state", "open",
@@ -1193,8 +807,7 @@ def list_open_prs(
     # gh pr list --head ignores fork owner and caps at --limit; fall back to paginated REST if truncated.
     if len(payload) >= 100:
         owner = head_repo.split("/", 1)[0]
-        matched = _list_pulls_rest(repo_root, repository, base, f"{owner}:{head_query}", head_repo=head_repo)
-        return _finalize_matched_prs(repo_root, repository, base, fields, matched, allow_multiple=allow_multiple)
+        return _finalize_open_prs(repo_root, repository, base, _rest_items(f"{owner}:{head_query}"), detailed=detailed, allow_multiple=allow_multiple, from_rest=True)
 
     out = []
     for item in payload:
@@ -1207,16 +820,7 @@ def list_open_prs(
         if owner and name and f"{owner}/{name}".casefold() != head_repo.casefold():
             continue
         out.append(item)
-    if allow_multiple:
-        return out
-    if len(out) > 1:
-        if base is None:
-            bases = ", ".join(sorted({str(i.get("baseRefName") or "?") for i in out}))
-            raise SubmitPRError(f"multiple open PRs exist for this head branch (bases: {bases}); pass --base or --pr")
-        raise SubmitPRError("multiple open PRs exist for the same head/base")
-    if detailed and len(out) == 1:
-        return [fetch_pr_view(repo_root, repository, out[0]["number"], fields=PR_VIEW_FIELDS)]
-    return out
+    return _finalize_open_prs(repo_root, repository, base, out, detailed=detailed, allow_multiple=allow_multiple, from_rest=False)
 
 
 def verify_pr(
@@ -1285,7 +889,7 @@ def _deleted_diff_lines(repo_root: Path, diff_range: str) -> str:
 
 
 def analyze_pr_drift(
-    repo_root: Path, base_ref: str, base_sha: str, remote_pr: dict[str, Any],
+    repo_root: Path, base_sha: str, remote_pr: dict[str, Any],
     head_sha: str, local_commits: Sequence[dict[str, str]], local_files: Sequence[str],
     target_body: str, target_title: str,
 ) -> dict[str, Any]:
@@ -1310,14 +914,14 @@ def analyze_pr_drift(
     remote_file_set = set(remote_file_paths)
     added_files_vs_remote = [] if files_truncated else [f for f in local_files if f not in remote_file_set]
     removed_files_vs_remote = [] if files_truncated else [f for f in remote_file_paths if f not in local_file_set]
-    deleted_in_diff = _diff_name_status_deleted(repo_root, f"{base_ref}...HEAD")
+    deleted_in_diff = _diff_name_status_deleted(repo_root, f"{base_sha}...{head_sha}")
     can_diff_remote_head = bool(
         remote_head_oid and remote_head_oid != head_sha
         and run_command(["git", "cat-file", "-e", f"{remote_head_oid}^{{commit}}"], cwd=repo_root, check=False).returncode == 0
-        and is_ancestor(repo_root, remote_head_oid, "HEAD")
+        and is_ancestor(repo_root, remote_head_oid, head_sha)
     )
     if can_diff_remote_head:
-        deleted_in_diff = list(dict.fromkeys([*deleted_in_diff, *_diff_name_status_deleted(repo_root, f"{remote_head_oid}..HEAD")]))
+        deleted_in_diff = list(dict.fromkeys([*deleted_in_diff, *_diff_name_status_deleted(repo_root, f"{remote_head_oid}..{head_sha}")]))
 
     parsed = parse_pr_body(target_body)
     scan_sections: list[tuple[str, str]] = [("title", target_title)]
@@ -1346,16 +950,16 @@ def analyze_pr_drift(
     stale_candidates: list[dict[str, str]] = []
     seen_stale: set[tuple[str, str]] = set()
     for sec_name, tok in path_candidates:
-        exists_at_head = run_command(["git", "cat-file", "-e", f"HEAD:{tok}"], cwd=repo_root, check=False).returncode == 0
+        exists_at_head = run_command(["git", "cat-file", "-e", f"{head_sha}:{tok}"], cwd=repo_root, check=False).returncode == 0
         if not exists_at_head and (
             tok in deleted_path_set
-            or run_command(["git", "cat-file", "-e", f"{base_ref}:{tok}"], cwd=repo_root, check=False).returncode == 0
+            or run_command(["git", "cat-file", "-e", f"{base_sha}:{tok}"], cwd=repo_root, check=False).returncode == 0
         ):
             seen_stale.add((sec_name, tok))
             stale_candidates.append({"token": tok, "section": sec_name, "reason": "deleted_or_missing_path"})
 
     for tok in sorted(deleted_path_set):
-        if run_command(["git", "cat-file", "-e", f"HEAD:{tok}"], cwd=repo_root, check=False).returncode == 0:
+        if run_command(["git", "cat-file", "-e", f"{head_sha}:{tok}"], cwd=repo_root, check=False).returncode == 0:
             continue
         pat = re.compile(rf"(?<![A-Za-z0-9_/-]){re.escape(tok)}(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])")
         for sec_name, text in scan_sections:
@@ -1366,15 +970,15 @@ def analyze_pr_drift(
     if ident_candidates:
         unique_idents = sorted({tok for _, tok in ident_candidates})
         grep_res = subprocess.run(
-            ["git", "grep", "-I", "-F", "-o", "-h", "-f", "-", "HEAD", "--", ":(exclude)docs/histories/"],
+            ["git", "grep", "-I", "-F", "-o", "-h", "-f", "-", head_sha, "--", ":(exclude)docs/histories/"],
             cwd=repo_root, input="\n".join(unique_idents) + "\n", text=True, capture_output=True, check=False,
         )
         present_idents = set(grep_res.stdout.splitlines()) if grep_res.returncode in (0, 1) else set(unique_idents)
         missing_idents = [tok for tok in unique_idents if tok not in present_idents]
         if missing_idents:
-            deleted_blob = _deleted_diff_lines(repo_root, f"{base_ref}...HEAD")
+            deleted_blob = _deleted_diff_lines(repo_root, f"{base_sha}...{head_sha}")
             if can_diff_remote_head:
-                deleted_blob += "\n" + _deleted_diff_lines(repo_root, f"{remote_head_oid}..HEAD")
+                deleted_blob += "\n" + _deleted_diff_lines(repo_root, f"{remote_head_oid}..{head_sha}")
             absent_deleted = {tok for tok in missing_idents if tok in deleted_blob}
             for sec_name, tok in ident_candidates:
                 if tok in absent_deleted:
@@ -1395,10 +999,13 @@ def analyze_pr_drift(
 
 
 def _read_body_file(path_str: str) -> str:
-    p = Path(path_str)
-    if not p.is_file():
-        raise SubmitPRError(f"--body-file not found: {path_str}")
-    text = p.read_bytes().decode("utf-8")
+    if path_str == "-":
+        text = sys.stdin.buffer.read().decode("utf-8")
+    else:
+        p = Path(path_str)
+        if not p.is_file():
+            raise SubmitPRError(f"--body-file not found: {path_str}")
+        text = p.read_bytes().decode("utf-8")
     if not text.strip():
         raise SubmitPRError("--body-file must not be empty")
     return text
@@ -1406,20 +1013,16 @@ def _read_body_file(path_str: str) -> str:
 
 def validate_update_flags(args: argparse.Namespace) -> None:
     update_existing = bool(getattr(args, "update_existing", False))
-    media_policy = getattr(args, "media_policy", "preserve")
-    replace_in = list(getattr(args, "replace_in", []) or [])
-    clear_issues = bool(getattr(args, "clear_issues", False))
     body_file = getattr(args, "body_file", None)
     pr_num = getattr(args, "pr", None)
+    allow_media = bool(getattr(args, "allow_media_change", False))
     allow_stale = bool(getattr(args, "allow_stale_references", False))
 
     if not update_existing:
         used = [
             flag for flag, active in (
-                ("--pr", pr_num is not None), ("--replace-in", bool(replace_in)),
-                ("--clear-issues", clear_issues), ("--body-file", body_file is not None),
-                ("--media-policy", media_policy != "preserve"),
-                ("--allow-stale-references", allow_stale),
+                ("--pr", pr_num is not None), ("--body-file", body_file is not None),
+                ("--allow-media-change", allow_media), ("--allow-stale-references", allow_stale),
                 ("--expected-base-sha", getattr(args, "expected_base_sha", None) is not None),
                 ("--expected-pr-updated-at", getattr(args, "expected_pr_updated_at", None) is not None),
                 ("--expected-pr-body-sha256", getattr(args, "expected_pr_body_sha256", None) is not None),
@@ -1434,82 +1037,25 @@ def validate_update_flags(args: argparse.Namespace) -> None:
             raise SubmitPRError(f"the following arguments are required when creating a PR: {', '.join(missing)}")
         return
 
-    if args.media_files:
-        raise SubmitPRError("--screenshot-file and --video-file are not supported with --update-existing; upload media on the GitHub PR page and pass HTTPS URLs")
     if pr_num is not None and pr_num < 1:
         raise SubmitPRError("--pr must be a positive integer")
-    if clear_issues and (args.issue or args.related_pr):
-        raise SubmitPRError("--clear-issues cannot be combined with --issue or --related-pr")
-
-    if body_file is not None:
-        conflicts = [
-            flag for flag, active in (
-                ("--context", args.context is not None), ("--changes", args.changes is not None),
-                ("--verification", args.verification is not None),
-                ("--issue", bool(args.issue)), ("--related-pr", bool(args.related_pr)),
-                ("--clear-issues", clear_issues), ("--replace-in", bool(replace_in)),
-                ("--media-policy append", media_policy == "append"),
-                ("--screenshot/--video", bool(args.media)),
-                ("--media-incomplete", bool(args.media_incomplete or args.screenshots_incomplete)),
-            ) if active
-        ]
-        if conflicts:
-            raise SubmitPRError(f"--body-file cannot be combined with {', '.join(conflicts)}")
-        return
-
-    for sec, old, _new in replace_in:
-        if sec not in REPLACEABLE_SECTIONS:
-            raise SubmitPRError(f"--replace-in section must be one of {', '.join(REPLACEABLE_SECTIONS)}: got {sec!r}")
-        if not old:
-            raise SubmitPRError(f"--replace-in {sec}: search text must not be empty")
-        if (
-            (sec == "context" and args.context is not None)
-            or (sec == "changes" and args.changes is not None)
-            or (sec == "verification" and args.verification is not None)
-            or (sec == "issues" and (args.issue or args.related_pr or clear_issues))
-        ):
-            raise SubmitPRError(f"--replace-in {sec} cannot be combined with full-section replacement for {sec}")
-
-    has_media_flags = bool(args.media or args.media_incomplete or args.screenshots_incomplete)
-    if media_policy == "preserve" and has_media_flags:
-        raise SubmitPRError("remote media is preserved by default; pass --media-policy append or replace to modify media")
-    if media_policy == "append" and not has_media_flags:
-        raise SubmitPRError("--media-policy append requires --screenshot, --video, or --media-incomplete")
-
-
-def _apply_media_policy(existing_section: PRSection | None, args: argparse.Namespace, *, has_next: bool) -> tuple[str, str]:
-    policy = getattr(args, "media_policy", "preserve")
-    media = tuple(args.media)
-    media_incomplete = bool(args.screenshots_incomplete or args.media_incomplete)
-    validate_issues_and_media((), (), media)
-    wants_video_heading = bool(args.media_incomplete or any(i.kind == "video" for i in media))
-    existing_heading = existing_section.title if existing_section else "截图 / Screenshots"
-    if wants_video_heading:
-        heading = "验证附件 / Verification Media"
-    else:
-        heading = existing_heading
-
-    rendered_new = render_media_items(media, include_notice=media_incomplete, use_media_heading=(heading == "验证附件 / Verification Media"))
-    if policy == "replace":
-        body_text = "\n\n".join(rendered_new) or "N/A"
-        return f"## {heading}", format_section_after(body_text, has_next=has_next)
-
-    # policy == "append"
-    eol = "\r\n" if (existing_section and "\r\n" in existing_section.raw_after) else "\n"
-    existing_text = existing_section.raw_after.strip("\r\n") if existing_section else ""
-    if existing_text.strip().upper() == "N/A":
-        existing_text = ""
-    if not media_incomplete and existing_text:
-        paras = re.split(r"(?:\r?\n){2,}", existing_text)
-        kept = [p for p in paras if p.strip() not in (UI_SCREENSHOT_NOTICE, UI_MEDIA_NOTICE)]
-        existing_text = (eol + eol).join(kept).strip("\r\n")
-    existing_urls = set(re.findall(r"https://[^\s)>]+", existing_text))
-    appended = [
-        block for block in rendered_new
-        if not any(url in existing_urls for url in re.findall(r"https://[^\s)>]+", block))
+    create_only = [
+        flag for flag, active in (
+            ("--context", args.context is not None), ("--changes", args.changes is not None),
+            ("--verification", args.verification is not None),
+            ("--issue", bool(args.issue)), ("--related-pr", bool(args.related_pr)),
+            ("--screenshot/--video", bool(args.media)), ("--screenshot-file/--video-file", bool(args.media_files)),
+            ("--ui-change", bool(args.ui_change)),
+            ("--screenshots-incomplete/--media-incomplete", bool(args.screenshots_incomplete or args.media_incomplete)),
+        ) if active
     ]
-    parts = [p for p in (existing_text, *appended) if p]
-    return f"## {heading}", format_section_after((eol + eol).join(parts) or "N/A", has_next=has_next, eol=eol)
+    if create_only:
+        raise SubmitPRError(
+            f"{', '.join(create_only)} are only for creating a PR; "
+            "with --update-existing, edit the remote body from inspect and pass --body-file <path|->"
+        )
+    if allow_media and body_file is None:
+        raise SubmitPRError("--allow-media-change requires --body-file")
 
 
 def _is_unescaped(text: str, pos: int) -> bool:
@@ -1521,38 +1067,58 @@ def _is_unescaped(text: str, pos: int) -> bool:
     return backslashes % 2 == 0
 
 
-def _visible_media_tokens(body: str) -> Counter[tuple[str, str]]:
-    _, ref_defs, vis_blocks = _analyze_gfm_body(body)
+def _extract_media_tokens(body: str) -> Counter[tuple[str, str]]:
+    visible = "\n".join(line for _, line, ok in _iter_body_lines(body) if ok)
+    # Mask inline code spans and inline HTML comments with a boundary byte so skipped syntax cannot glue tokens.
+    visible = re.sub(r"(`+)[^\n`]*?\1", "\x00", visible)
+    visible = re.sub(r"<!--.*?-->", "\x00", visible)
     tokens: Counter[tuple[str, str]] = Counter()
-    for visible in vis_blocks:
-        for m in re.finditer(
-            r"!\[([^\]\\]*(?:\\.[^\]\\]*)*)\]\([ \t]*(?:\n[ \t]*)?(?:<([^\n<>]*)>|((?:[^\s()<>]+|\([^\s()<>]*\))+))(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\([^)]*\)))?[ \t]*(?:\n[ \t]*)?\)",
-            visible,
-        ):
-            if _is_unescaped(visible, m.start()):
-                dest = m.group(2) if m.group(2) is not None else m.group(3)
-                if "\x00" in dest:
-                    raise SubmitPRError("default --media-policy preserve cannot verify image destinations containing inline code spans or comments in --body-file; pass --media-policy replace")
-                tokens[("img", dest)] += 1
+    for m in re.finditer(
+        r"!\[([^\]\\]*(?:\\.[^\]\\]*)*)\]\([ \t]*(?:<([^\n<>]*)>|((?:[^\s()<>]+|\([^\s()<>]*\))+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*\)",
+        visible,
+    ):
+        if _is_unescaped(visible, m.start()):
+            dest = m.group(2) if m.group(2) is not None else m.group(3)
+            if "\x00" in dest:
+                raise SubmitPRError("default media protection cannot verify image destinations containing inline code or comments; pass --allow-media-change")
+            tokens[("img", dest)] += 1
+    for m in re.finditer(
+        r"(?<!!)\[[^\]\\]*(?:\\.[^\]\\]*)*\]\([ \t]*<?(https://[^\s()<>]+\.(?:mp4|mov|webm)(?:[?#][^\s()<>]*)?)>?[ \t]*\)",
+        visible,
+        re.I,
+    ):
+        if _is_unescaped(visible, m.start()):
+            tokens[("video", m.group(1))] += 1
 
-        for m in re.finditer(r"!\[([^\]\\]*(?:\\.[^\]\\]*)*)\]\[([^\]\\]*(?:\\.[^\]\\]*)*)\]", visible):
-            if _is_unescaped(visible, m.start()):
-                key = " ".join((m.group(2) or m.group(1)).split()).casefold()
-                if key in ref_defs:
-                    tokens[("img", ref_defs[key])] += 1
+    ref_defs: dict[str, str] = {}
+    for m in re.finditer(
+        r"^ {0,3}\[([^\]\\]*(?:\\.[^\]\\]*)*)\]:[ \t]*(?:<([^\n<>]*)>|([^\s<>]+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        visible,
+        re.M,
+    ):
+        if m.group(1).strip():
+            key = " ".join(m.group(1).split()).casefold()
+            dest = m.group(2) if m.group(2) is not None else m.group(3)
+            ref_defs.setdefault(key, dest)
 
-        for m in re.finditer(r"!\[([^\]\\]*(?:\\.[^\]\\]*)*)\](?!\[|\()", visible):
-            if _is_unescaped(visible, m.start()):
-                key = " ".join(m.group(1).split()).casefold()
-                if key in ref_defs:
-                    tokens[("img", ref_defs[key])] += 1
-
-        for url in re.findall(r"https://github\.com/user-attachments/assets/[A-Za-z0-9-]+", visible):
-            tokens[("asset", url)] += 1
+    for m in re.finditer(r"!\[([^\]\\]*(?:\\.[^\]\\]*)*)\]\[([^\]\\]*(?:\\.[^\]\\]*)*)\]", visible):
+        if _is_unescaped(visible, m.start()):
+            key = " ".join((m.group(2) or m.group(1)).split()).casefold()
+            if key in ref_defs:
+                tokens[("img", ref_defs[key])] += 1
+    for m in re.finditer(r"!\[([^\]\\]*(?:\\.[^\]\\]*)*)\](?!\[|\()", visible):
+        if _is_unescaped(visible, m.start()):
+            key = " ".join(m.group(1).split()).casefold()
+            if key in ref_defs:
+                tokens[("img", ref_defs[key])] += 1
+    for m in re.finditer(r"(?i)<(?:img|video)\b[^>]*\bsrc=[\"']([^\"']+)[\"']", visible):
+        tokens[("html", m.group(1))] += 1
+    for url in re.findall(r"https://github\.com/user-attachments/assets/[A-Za-z0-9-]+", visible):
+        tokens[("asset", url)] += 1
     return tokens
 
 
-def _verify_preserved_media_in_body_file(remote_body: str, new_body: str) -> None:
+def _verify_preserved_media(remote_body: str, new_body: str) -> None:
     remote_parsed = parse_pr_body(remote_body)
     new_parsed = parse_pr_body(new_body)
     if new_parsed.duplicate_keys:
@@ -1562,118 +1128,33 @@ def _verify_preserved_media_in_body_file(remote_body: str, new_body: str) -> Non
     if remote_media is not None:
         if (
             new_media is None
-            or new_media.title.casefold() != remote_media.title.casefold()
+            or new_media.heading_line != remote_media.heading_line
             or new_media.raw_after.rstrip("\r\n") != remote_media.raw_after.rstrip("\r\n")
         ):
-            raise SubmitPRError("default --media-policy preserve protects the remote media section in --body-file; pass --media-policy replace to modify media")
+            raise SubmitPRError("remote media section is protected by default; pass --allow-media-change to modify media")
     elif new_media is not None:
-        raise SubmitPRError("default --media-policy preserve prohibits adding a media section via --body-file when remote PR has none; pass --media-policy replace")
+        raise SubmitPRError("remote PR has no media section; pass --allow-media-change to add one")
+    else:
+        for notice in (UI_SCREENSHOT_NOTICE, UI_MEDIA_NOTICE):
+            if notice in new_body and notice not in remote_body:
+                raise SubmitPRError("remote PR has no media notice; pass --allow-media-change to add one")
 
-    if _visible_media_tokens(new_body) != _visible_media_tokens(remote_body):
-        raise SubmitPRError("default --media-policy preserve prohibits adding, hiding, or removing media references in --body-file; pass --media-policy replace to modify media")
+    if _extract_media_tokens(new_body) != _extract_media_tokens(remote_body):
+        raise SubmitPRError("remote media references are protected by default; pass --allow-media-change to add, hide, or remove media")
 
 
-def apply_pr_body_updates(remote_body: str, args: argparse.Namespace) -> tuple[str, list[str]]:
+def apply_pr_body_updates(remote_body: str, args: argparse.Namespace) -> str:
     body_file = getattr(args, "body_file", None)
-    media_policy = getattr(args, "media_policy", "preserve")
-    if body_file is not None:
-        new_body = _read_body_file(body_file)
-        if media_policy == "preserve":
-            _verify_preserved_media_in_body_file(remote_body, new_body)
-        if args.issue_policy == "forbid" and AUTO_CLOSE_RE.search(new_body):
-            raise SubmitPRError("PR body contains a GitHub auto-closing Issue reference")
-        return new_body, ([] if bodies_equal(remote_body, new_body) else ["full_body"])
-
-    replace_in = list(getattr(args, "replace_in", []) or [])
-    clear_issues = bool(getattr(args, "clear_issues", False))
-    has_section_edits = any((
-        args.context is not None, args.changes is not None, args.verification is not None,
-        bool(args.issue), bool(args.related_pr), clear_issues, bool(replace_in), media_policy != "preserve",
-    ))
-    if not has_section_edits:
+    if body_file is None:
         if args.issue_policy == "forbid" and AUTO_CLOSE_RE.search(remote_body):
             raise SubmitPRError("PR body contains a GitHub auto-closing Issue reference")
-        return remote_body, []
-
-    parsed = parse_pr_body(remote_body)
-    if parsed.duplicate_keys:
-        raise SubmitPRError(f"remote PR body has duplicate sections ({', '.join(parsed.duplicate_keys)}); use --body-file instead")
-    if not parsed.is_template:
-        raise SubmitPRError("remote PR body does not use the standard template headings; use --body-file to preserve maintainer structure")
-
-    by_key = parsed.by_key()
-    updated_sections: list[str] = []
-    full_updates: dict[str, str] = {}
-    for field in ("context", "changes", "verification"):
-        val = getattr(args, field, None)
-        if val is not None:
-            if not val.strip():
-                raise SubmitPRError(f"PR {field} must not be empty")
-            if field not in by_key:
-                raise SubmitPRError(f"remote PR body is missing section {field!r}; use --body-file to restructure")
-            full_updates[field] = val.strip()
-
-    if args.issue or args.related_pr or clear_issues:
-        if "issues" not in by_key:
-            raise SubmitPRError("remote PR body is missing section 'issues'; use --body-file to restructure")
-        issues = tuple(i.strip() for i in args.issue)
-        related_prs = tuple((u.strip(), r.strip()) for u, r in args.related_pr)
-        validate_issues_and_media(issues, related_prs, ())
-        full_updates["issues"] = render_issue_links(issues, related_prs)
-
-    sections = list(parsed.sections)
-    for idx, sec in enumerate(sections):
-        has_next = idx + 1 < len(sections)
-        if sec.key in full_updates:
-            sections[idx] = PRSection(sec.heading_line, sec.title, sec.key, format_section_after(full_updates[sec.key], has_next=has_next))
-            updated_sections.append(sec.key)
-
-    for target_sec, old, new in replace_in:
-        match_idx = next((i for i, s in enumerate(sections) if s.key == target_sec), None)
-        if match_idx is None:
-            raise SubmitPRError(f"remote PR body is missing section {target_sec!r}; use --body-file")
-        sec = sections[match_idx]
-        has_next = match_idx + 1 < len(sections)
-        eol = "\r\n" if "\r\n" in sec.raw_after else "\n"
-        old_target = normalize_newlines(old).replace("\n", eol)
-        new_target = normalize_newlines(new).replace("\n", eol)
-        count = sec.raw_after.count(old_target)
-        if count == 0:
-            raise SubmitPRError(f"--replace-in {target_sec}: target text not found")
-        if count > 1:
-            raise SubmitPRError(f"--replace-in {target_sec}: target text matched {count} times; provide more unique context")
-        replaced_after = sec.raw_after.replace(old_target, new_target, 1)
-        if not replaced_after.startswith(("\n", "\r")) or (has_next and not replaced_after.endswith(("\n", "\r"))):
-            raise SubmitPRError(f"--replace-in {target_sec}: replacement cannot merge surrounding heading boundaries")
-        if target_sec in ("context", "changes", "verification") and not replaced_after.strip():
-            raise SubmitPRError(f"--replace-in {target_sec}: resulting section must not be empty")
-        sections[match_idx] = PRSection(sec.heading_line, sec.title, sec.key, replaced_after)
-        if target_sec not in updated_sections:
-            updated_sections.append(target_sec)
-
-    if media_policy != "preserve":
-        media_idx = next((i for i, s in enumerate(sections) if s.key == "media"), None)
-        if media_idx is not None:
-            has_next = media_idx + 1 < len(sections)
-            heading_line, raw_after = _apply_media_policy(sections[media_idx], args, has_next=has_next)
-            sections[media_idx] = PRSection(heading_line, heading_line[3:].strip(), "media", raw_after)
-        else:
-            if sections:
-                last = sections[-1]
-                eol = "\r\n" if "\r\n" in last.raw_after else "\n"
-                if not normalize_newlines(last.raw_after).endswith("\n\n"):
-                    sections[-1] = PRSection(last.heading_line, last.title, last.key, last.raw_after.rstrip("\r\n") + eol + eol)
-            heading_line, raw_after = _apply_media_policy(None, args, has_next=False)
-            sections.append(PRSection(heading_line, heading_line[3:].strip(), "media", raw_after))
-        updated_sections.append("media")
-
-    proposed = reconstruct_pr_body(parsed.preamble, sections)
-    reparsed = parse_pr_body(proposed)
-    if reparsed.duplicate_keys or [s.key for s in reparsed.sections if s.key] != [s.key for s in sections if s.key]:
-        raise SubmitPRError("body update altered Markdown section structure (check for unintended '##' headings inside replacements)")
-    if args.issue_policy == "forbid" and AUTO_CLOSE_RE.search(proposed):
+        return remote_body
+    new_body = _read_body_file(body_file)
+    if not getattr(args, "allow_media_change", False):
+        _verify_preserved_media(remote_body, new_body)
+    if args.issue_policy == "forbid" and AUTO_CLOSE_RE.search(new_body):
         raise SubmitPRError("PR body contains a GitHub auto-closing Issue reference")
-    return proposed, updated_sections
+    return new_body
 
 
 def _validate_pr_matches_context(pr: dict[str, Any], context: RepositoryContext, args: argparse.Namespace, *, check_base: bool) -> None:
@@ -1887,46 +1368,52 @@ def _planned_branch_action(action: str) -> str:
     return {"created": "would-create", "updated": "would-update", "reused": "would-reuse", "current": "current"}[action]
 
 
+def _collect_update_state(
+    args: argparse.Namespace, repo_root: Path, context: RepositoryContext, protected: set[str],
+    *, include_remote: bool, allow_missing: bool, allow_suffix: bool, status_text: str | None, validated: set[str],
+) -> tuple[dict[str, Any], dict[str, Any] | None, list[dict[str, str]], list[str]]:
+    status = parse_status(
+        run_command(["git", "status", "--porcelain=v1", "--untracked-files=all"], cwd=repo_root).stdout.rstrip("\n")
+        if status_text is None else status_text
+    )
+    head_sha = git_out(repo_root, "rev-parse", "HEAD")
+    context, protected, head_branch, branch_action, pr = resolve_target_pr(
+        repo_root, context, protected, args, head_sha,
+        include_remote=include_remote, allow_missing=allow_missing, allow_suffix=allow_suffix, validated=validated,
+    )
+    base_sha, head_sha, commits, files = ensure_commit_range(repo_root, context, args.issue_policy)
+    head_owner = context.head_repository.split("/", 1)[0]
+    head_query = f"{head_owner}:{head_branch}" if context.cross_repository else head_branch
+    common: dict[str, Any] = {
+        "repository": context.base_repository, "base_remote": context.base_remote, "base": context.base_branch,
+        "base_sha": base_sha, "head_repository": context.head_repository, "head_remote": context.head_remote,
+        "head_branch": head_branch, "head_query": head_query, "is_cross_repository": context.cross_repository,
+        "current_branch": context.current_branch, "head_sha": head_sha, "branch_action": branch_action,
+        "protected_branches": sorted(protected), "working_tree": status,
+    }
+    return common, pr, commits, files
+
+
 def inspect_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
     with optional_git_locks():
         context = resolve_repository_context(args, repo_root)
         validated: set[str] = set()
         protected = preflight_branch_safety(context, args, validated=validated)
-        status = parse_status(run_command(["git", "status", "--porcelain=v1", "--untracked-files=all"], cwd=repo_root).stdout.rstrip("\n"))
-        head_sha = git_out(repo_root, "rev-parse", "HEAD")
-        context, protected, head_branch, branch_action, pr = resolve_target_pr(
-            repo_root, context, protected, args, head_sha,
-            include_remote=False, allow_missing=True, allow_suffix=True, validated=validated,
+        common, pr, commits, files = _collect_update_state(
+            args, repo_root, context, protected,
+            include_remote=False, allow_missing=True, allow_suffix=True, status_text=None, validated=validated,
         )
-        base_sha, head_sha, commits, files = ensure_commit_range(repo_root, context, args.issue_policy)
-
-        head_owner = context.head_repository.split("/", 1)[0]
-        head_query = f"{head_owner}:{head_branch}" if context.cross_repository else head_branch
+        action = common.pop("branch_action")
         out: dict[str, Any] = {
-            "mode": "inspect",
-            "repository": context.base_repository,
-            "base_remote": context.base_remote,
-            "base": context.base_branch,
-            "base_sha": base_sha,
-            "head_repository": context.head_repository,
-            "head_remote": context.head_remote,
-            "head_branch": head_branch,
-            "head_query": head_query,
-            "is_cross_repository": context.cross_repository,
-            "current_branch": context.current_branch,
-            "head_sha": head_sha,
-            "planned_branch_action": _planned_branch_action(branch_action),
-            "protected_branches": sorted(protected),
-            "working_tree": status,
-            "local_range": {"base_sha": base_sha, "head_sha": head_sha, "commits": commits, "files": files},
+            "mode": "inspect", **common, "planned_branch_action": _planned_branch_action(action),
+            "local_range": {"base_sha": common["base_sha"], "head_sha": common["head_sha"], "commits": commits, "files": files},
             "has_open_pr": pr is not None,
         }
         if pr is not None:
             snap = _remote_pr_snapshot(pr)
-            base_ref = f"refs/remotes/{context.base_remote}/{context.base_branch}"
             out["remote_pr"] = snap
             out["drift_signals"] = analyze_pr_drift(
-                repo_root, base_ref, base_sha, pr, head_sha, commits, files, snap["body"], snap["title"],
+                repo_root, common["base_sha"], pr, common["head_sha"], commits, files, snap["body"], snap["title"],
             )
     return out
 
@@ -1935,17 +1422,12 @@ def build_update_plan(
     args: argparse.Namespace, repo_root: Path, context: RepositoryContext, protected: set[str],
     *, include_remote: bool, status_text: str | None = None, validated: set[str],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    status = parse_status(
-        run_command(["git", "status", "--porcelain=v1", "--untracked-files=all"], cwd=repo_root).stdout.rstrip("\n")
-        if status_text is None else status_text
-    )
-    head_sha = git_out(repo_root, "rev-parse", "HEAD")
-    context, protected, head_branch, branch_action, pr = resolve_target_pr(
-        repo_root, context, protected, args, head_sha,
-        include_remote=include_remote, allow_missing=False, allow_suffix=False, validated=validated,
+    common, pr, commits, files = _collect_update_state(
+        args, repo_root, context, protected,
+        include_remote=include_remote, allow_missing=False, allow_suffix=False, status_text=status_text, validated=validated,
     )
     assert pr is not None
-    base_sha, head_sha, commits, files = ensure_commit_range(repo_root, context, args.issue_policy)
+    base_sha, head_sha = common["base_sha"], common["head_sha"]
     if include_remote and pr.get("baseRefOid") != base_sha:
         raise SubmitPRError(
             f"remote PR baseRefOid ({pr.get('baseRefOid')!r}) differs from fetched base ({base_sha!r}); re-run inspect/plan"
@@ -1972,7 +1454,7 @@ def build_update_plan(
     if args.issue_policy == "forbid" and AUTO_CLOSE_RE.search(proposed_title):
         raise SubmitPRError("PR title contains a GitHub auto-closing Issue reference")
 
-    proposed_body, updated_sections = apply_pr_body_updates(snap["body"], args)
+    proposed_body = apply_pr_body_updates(snap["body"], args)
     has_body_drift = not bodies_equal(snap["body"], proposed_body)
     body_diff = ""
     if has_body_drift:
@@ -1983,27 +1465,11 @@ def build_update_plan(
             tofile=f"pr/{snap['number']}/proposed.md",
         ))
 
-    base_ref = f"refs/remotes/{context.base_remote}/{context.base_branch}"
     drift_signals = analyze_pr_drift(
-        repo_root, base_ref, base_sha, pr, head_sha, commits, files, proposed_body, proposed_title,
+        repo_root, base_sha, pr, head_sha, commits, files, proposed_body, proposed_title,
     )
-    head_owner = context.head_repository.split("/", 1)[0]
-    head_query = f"{head_owner}:{head_branch}" if context.cross_repository else head_branch
-    new_body_sha256 = body_fingerprint(proposed_body)
     plan: dict[str, Any] = {
-        "repository": context.base_repository,
-        "base_remote": context.base_remote,
-        "base": context.base_branch,
-        "base_sha": base_sha,
-        "head_repository": context.head_repository,
-        "head_remote": context.head_remote,
-        "head_branch": head_branch,
-        "head_query": head_query,
-        "is_cross_repository": context.cross_repository,
-        "current_branch": context.current_branch,
-        "head_sha": head_sha,
-        "branch_action": branch_action,
-        "protected_branches": sorted(protected),
+        **common,
         "draft": snap["isDraft"],
         "issue_policy": args.issue_policy,
         "update_existing": True,
@@ -2015,18 +1481,16 @@ def build_update_plan(
         "expected_pr_updated_at": snap["updatedAt"],
         "expected_pr_body_sha256": snap["body_sha256"],
         "expected_pr_title": remote_title,
-        "expected_new_body_sha256": new_body_sha256,
+        "expected_new_body_sha256": body_fingerprint(proposed_body),
         "title": proposed_title,
         "body": proposed_body,
         "has_title_drift": has_title_drift,
         "has_body_drift": has_body_drift,
         "has_substantive_drift": has_title_drift or has_body_drift,
-        "updated_sections": updated_sections,
         "body_diff": body_diff,
         "commits": commits,
         "files": files,
         "proposed_drift_signals": drift_signals,
-        "working_tree": status,
     }
     return plan, pr
 
@@ -2215,7 +1679,6 @@ def apply_update_existing(args: argparse.Namespace, repo_root: Path) -> dict[str
         "pr_action": pr_action,
         "title_updated": has_title_drift,
         "body_updated": has_body_drift,
-        "updated_sections": plan["updated_sections"],
         "pr_number": pr.get("number"),
         "pr_url": pr.get("url"),
         "pr_updated_at": pr.get("updatedAt"),
@@ -2351,10 +1814,8 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--draft", action="store_true")
         sub.add_argument("--update-existing", action="store_true")
         sub.add_argument("--pr", type=int)
-        sub.add_argument("--replace-in", action="append", nargs=3, metavar=("SECTION", "OLD", "NEW"), default=[])
-        sub.add_argument("--clear-issues", action="store_true")
-        sub.add_argument("--media-policy", choices=("preserve", "append", "replace"), default="preserve")
         sub.add_argument("--body-file")
+        sub.add_argument("--allow-media-change", action="store_true")
         sub.add_argument("--allow-stale-references", action="store_true")
         sub.add_argument("--expected-pr-updated-at")
         sub.add_argument("--expected-pr-body-sha256")
