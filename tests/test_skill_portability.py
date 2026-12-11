@@ -27,7 +27,29 @@ case "$1 $2" in
     printf '%s\n' '{"nameWithOwner":"acme/project","defaultBranchRef":{"name":"main"},"isFork":false,"parent":null,"viewerPermission":"WRITE"}'
     ;;
   "pr list")
-    printf '[]\n'
+    if [ "${FAKE_GH_OPEN_PR:-0}" = "1" ]; then
+      printf '[{"number":9,"url":"https://github.com/acme/project/pull/9","title":"feat(cli): run copied helpers","body":"STALE_LIST_PLACEHOLDER","baseRefName":"main","headRefName":"feat/portable-helper","headRefOid":"old-head","headRepository":{"name":"project"},"headRepositoryOwner":{"login":"acme"},"isCrossRepository":false,"isDraft":false,"state":"OPEN","closingIssuesReferences":[]}]\n'
+    else
+      printf '[]\n'
+    fi
+    ;;
+  "pr view")
+    json_fields=""
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--json" ]; then
+        json_fields="$arg"
+        break
+      fi
+      prev="$arg"
+    done
+    for req in number title url body updatedAt baseRefName baseRefOid headRefName headRefOid headRepository headRepositoryOwner isCrossRepository isDraft state closingIssuesReferences commits files; do
+      case ",$json_fields," in
+        *",$req,"*) ;;
+        *) echo "missing $req in gh pr view --json: $json_fields" >&2; exit 2 ;;
+      esac
+    done
+    printf '{"number":9,"url":"https://github.com/acme/project/pull/9","title":"feat(cli): run copied helpers","body":"## 背景 / Context\\n\\nCtx.\\n\\n## 变更内容 / Changes\\n\\nOld from pr view.\\n\\n## 验证 / Verification\\n\\n- Passed.\\n\\n## 截图 / Screenshots\\n\\nN/A\\n","updatedAt":"2026-12-11T00:00:00Z","baseRefName":"main","baseRefOid":"base-1","headRefName":"feat/portable-helper","headRefOid":"old-head","headRepository":{"name":"project"},"headRepositoryOwner":{"login":"acme"},"isCrossRepository":false,"isDraft":false,"state":"OPEN","closingIssuesReferences":[],"commits":[],"files":[]}\n'
     ;;
   *)
     echo "unexpected fake gh: $*" >&2
@@ -172,6 +194,27 @@ class SkillPortabilityTests(unittest.TestCase):
         )
         self.assertEqual(plan.returncode, 0, plan.stderr)
         self.assertEqual(json.loads(plan.stdout)["mode"], "plan")
+
+        open_env = {**self.env, "FAKE_GH_OPEN_PR": "1"}
+        insp = self.execute(
+            str(self.skills / "submit-pr" / "scripts" / "submit_pr.py"), "inspect",
+            "--repo-root", str(self.project), env=open_env, cwd=self.project,
+        )
+        self.assertEqual(insp.returncode, 0, insp.stderr)
+        insp_data = json.loads(insp.stdout)
+        self.assertTrue(insp_data["has_open_pr"])
+        self.assertEqual(insp_data["remote_pr"]["updatedAt"], "2026-12-11T00:00:00Z")
+        self.assertIn("Old from pr view.", insp_data["remote_pr"]["body"])
+
+        uplan = self.execute(
+            str(self.skills / "submit-pr" / "scripts" / "submit_pr.py"), "plan",
+            "--update-existing", "--repo-root", str(self.project), "--changes", "Updated.", env=open_env, cwd=self.project,
+        )
+        self.assertEqual(uplan.returncode, 0, uplan.stderr)
+        uplan_data = json.loads(uplan.stdout)
+        self.assertTrue(uplan_data["has_body_drift"])
+        self.assertIn("-Old from pr view.", uplan_data["body_diff"])
+        self.assertEqual(uplan_data["expected_pr_updated_at"], "2026-12-11T00:00:00Z")
 
         self.assertEqual(self._git(self.project, "show-ref").stdout, refs_before)
         self.assertEqual((self.project / ".git/index").read_bytes(), index_before)
