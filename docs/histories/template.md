@@ -9,7 +9,7 @@
 
 ## 执行上下文
 
-- **Environment:** `macOS <version or Unknown> / Python <version or Unknown>`
+- **Environment:** `<OS> <version or Unknown> / Python <version or Unknown>`（相关时补充 Git 或 Shell 版本）
 
 ## 目标与范围
 
