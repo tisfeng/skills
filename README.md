@@ -13,7 +13,7 @@
 
 | Skill | 用途 | 配套 Skill |
 | --- | --- | --- |
-| [`code-maintenance`](skills/code-maintenance/SKILL.md) | 维护代码与文档：保行为简化与重构代码、识别有证据的性能热点、梳理职责、退役废弃代码、整理 Markdown 并核对文档一致性 | 无 |
+| [`code-maintenance`](skills/code-maintenance/SKILL.md) | 简化代码、优化命名、核查性能热点、清理废弃资产，整理各类文档并核对过期内容 | 无 |
 | [`git-commit`](skills/git-commit/SKILL.md) | 起草、创建或汇报经过校验的 Angular-style 本地提交 | 无 |
 | [`review`](skills/review/SKILL.md) | 只读审查本地变更、提交、范围或模块，识别有证据的缺陷与回归 | 无 |
 | [`review-pr`](skills/review-pr/SKILL.md) | 审查 GitHub PR 的准确 diff、关联 Issue、CI 与 review threads（显式调用时默认本地准备并回复/关闭已解决线程） | [`review`](skills/review/SKILL.md)、[`git-commit`](skills/git-commit/SKILL.md) |
@@ -54,7 +54,7 @@ Skills 写入 `~/.agents/skills/`，lock 位于 `~/.agents/.skill-lock.json`。
 
 ## 补充说明
 
-- **推荐用法**：`code-maintenance` 默认仅只读检查并给出建议方案（近 7 天、最多 50 个提交），推荐配置定时任务**每周运行一次**做例行巡检；也可随时指定文件或模块，明确要求执行代码重构、清理或 Markdown 整理。
+- **日常维护**：`code-maintenance` 默认只读，检查近 7 天最多 50 个提交。指定「每日巡检」时可提供上次成功巡检的提交，缺少有效起点时检查近 24 小时。也可指定文件、模块或全仓，明确要求修改时才执行。
 - 分支命名统一遵循 [`git-commit` 命名规范](skills/git-commit/references/branch-naming.md)，依赖同级完整安装的 `git-commit`；`submit-pr` 创建提交时另复用其提交流程，并支持通过 `--head-branch` 沿用项目自定义分支名。
 - Skill 附带的 Python helper 解释器可独立于目标项目的产品运行时选择。
 

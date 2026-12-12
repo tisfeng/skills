@@ -13,7 +13,7 @@ This repository is part of the agent development workflow for [Easydict](https:/
 
 | Skill | Purpose | Companion Skill |
 | --- | --- | --- |
-| [`code-maintenance`](skills/code-maintenance/SKILL.md) | Maintain code and docs: simplify and refactor code, identify evidence-backed performance hotspots, organize responsibilities, retire dead code, format Markdown, and check doc consistency | None |
+| [`code-maintenance`](skills/code-maintenance/SKILL.md) | Simplify code, improve naming, investigate performance hotspots, retire unused assets, and tidy up docs across formats while checking for outdated guidance | None |
 | [`git-commit`](skills/git-commit/SKILL.md) | Draft, create, or report validated Angular-style local commits | None |
 | [`review`](skills/review/SKILL.md) | Read-only review of local changes, commits, ranges, or modules for evidence-backed defects | None |
 | [`review-pr`](skills/review-pr/SKILL.md) | Review exact GitHub PR diffs, linked issues, CI, and review threads (explicit runs prepare locally and reply/resolve fixed threads by default) | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) |
@@ -54,7 +54,7 @@ Replace `--agent` for another supported agent, or replace `--skill '*'` with a s
 
 ## Additional Notes
 
-- **Recommended usage**: `code-maintenance` defaults to read-only inspection and recommendations (last 7 days, up to 50 commits). Running it on a **weekly schedule** works well for routine maintenance, and you can also target specific files or modules for refactoring, cleanup, or Markdown organization.
+- **Routine maintenance**: `code-maintenance` defaults to a read-only check of up to 50 commits from the past 7 days. For daily checks, supply the last successfully inspected commit or let the skill fall back to the past 24 hours. You can also target files, modules, or the whole repository. Edits require an explicit request.
 - Branch names follow the [shared naming policy](skills/git-commit/references/branch-naming.md) and require a complete `git-commit` installation beside the consuming Skill; `submit-pr` also reuses its commit workflow when needed and supports `--head-branch` to keep a project's branch name.
 - The Python interpreter used by bundled helper scripts can be selected independently of the target project's runtime.
 
