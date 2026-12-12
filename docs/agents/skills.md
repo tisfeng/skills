@@ -1,8 +1,14 @@
 # Skill 源码与发现
 
-宿主规则只约定本仓库的验证、历史记录、自动提交、发布和资产边界；通用取证、Git 状态保护、执行与恢复契约由各 Skill 自行维护。发现链接与 `README` 目录由 [`scripts/validate-skills.py`](../../scripts/validate-skills.py) 校验。
+## 源码与消费方边界
 
-- `skills/` 是唯一公开并随 tag 发布的 Skill 源码（`npx skills` 直接读取，不发布 npm 包）；增删 Skill 时同步维护 `.agents/skills/<name> -> ../../skills/<name>` 软链。
-- 不向本仓库安装自身 Skill 或提交消费方 lock 文件；消费方的 lock、来源选择与哈希属下游治理。
-- 本仓库任务直接使用当前 checkout 下的 Skill 源码；与全局安装同名 Skill 并存时，核对实际加载路径。
-- 修改 Skill 行为、脚本、必需资源或依赖时，同步更新受影响的测试与文档，并按 [`build-and-test.md`](build-and-test.md#本仓库验证) 验证。
+- `skills/` 是唯一随 tag 发布的公开 Skill 源码，`npx skills` 直接读取该目录。本仓库不发布 npm 包。
+- `.agents/skills/<name>` 通过相对符号链接 `../../skills/<name>` 提供发现入口。同名全局 Skill 并存时，核对实际加载路径，使用当前 checkout 的源码。
+- 不向本仓库安装自身 Skill 或提交消费方 lock 文件。来源选择、版本锁定和哈希校验由消费方管理。
+- 宿主文档维护本仓库的验证、历史记录、自动提交、发布和资产边界。通用取证、Git 状态保护、执行与恢复规则由各 Skill 自行维护。
+
+## 修改公开 Skill
+
+1. 先读目标 Skill 的 `SKILL.md`，核对受影响的脚本、资源、依赖和调用方。安装后仍需使用的规则和资源应随 Skill 提供，不能依赖本仓库的治理文档。
+2. 增删或重命名 Skill 时同步发现链接和中英文 README 目录。行为、脚本、必需资源或依赖变化时同步更新相关文档与受影响的测试。
+3. 按[本仓库验证](build-and-test.md#本仓库验证)核对发现入口及受影响的安装与执行路径。
