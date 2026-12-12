@@ -192,6 +192,19 @@ class PreparePRTests(unittest.TestCase):
         self.assertEqual(res2["exit_code"], 2)
         self.assertEqual(run_git(checkout2, "branch", "--show-current"), f"review/pr-42-{self.pr_head_oid[:10]}")
 
+    def test_expected_base_sha_blocks_before_branch_mutation(self) -> None:
+        checkout, tmp = self.copy_checkout()
+        pj = self.pr_json_file(tmp)
+        before_branch = run_git(checkout, "branch", "--show-current")
+        before_head = run_git(checkout, "rev-parse", "HEAD")
+
+        rc, res = self.run_prepare_in_dir(checkout, pj, "--expected-base-sha", "0" * 40, "--merge-latest")
+        self.assertEqual(rc, 1)
+        self.assertEqual(res["status"], "failed")
+        self.assertIn("PR base moved", res["error"])
+        self.assertEqual(run_git(checkout, "branch", "--show-current"), before_branch)
+        self.assertEqual(run_git(checkout, "rev-parse", "HEAD"), before_head)
+
 
 if __name__ == "__main__":
     unittest.main()
