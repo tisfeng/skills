@@ -14,7 +14,7 @@
 | Skill | 用途 | 配套 Skill |
 | --- | --- | --- |
 | [`code-maintenance`](skills/code-maintenance/SKILL.md) | 简化代码、优化命名、核查性能热点、清理废弃资产，整理各类文档并核对过期内容 | 无 |
-| [`git-commit`](skills/git-commit/SKILL.md) | 起草、创建或汇报经过校验的 Angular-style 本地提交 | 无 |
+| [`git-commit`](skills/git-commit/SKILL.md) | 起草、创建（支持大改动多提交拆分）或汇报经过校验的 Angular-style 本地提交 | 无 |
 | [`review`](skills/review/SKILL.md) | 只读审查本地变更、提交、范围或模块，识别有证据的缺陷与回归 | 无 |
 | [`review-pr`](skills/review-pr/SKILL.md) | 审查 GitHub PR 的准确 diff、关联 Issue、CI 与 review threads（显式调用时默认本地准备并回复/关闭已解决线程） | [`review`](skills/review/SKILL.md)、[`git-commit`](skills/git-commit/SKILL.md) |
 | [`submit-pr`](skills/submit-pr/SKILL.md) | 提交或更新 GitHub PR，核查关联 Issue 并按授权跟进 | [`git-commit`](skills/git-commit/SKILL.md) |

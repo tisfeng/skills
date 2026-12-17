@@ -14,7 +14,7 @@ This repository is part of the agent development workflow for [Easydict](https:/
 | Skill | Purpose | Companion Skill |
 | --- | --- | --- |
 | [`code-maintenance`](skills/code-maintenance/SKILL.md) | Simplify code, improve naming, investigate performance hotspots, retire unused assets, and tidy up docs across formats while checking for outdated guidance | None |
-| [`git-commit`](skills/git-commit/SKILL.md) | Draft, create, or report validated Angular-style local commits | None |
+| [`git-commit`](skills/git-commit/SKILL.md) | Draft, create (with multi-commit splitting for large changes), or report validated Angular-style local commits | None |
 | [`review`](skills/review/SKILL.md) | Read-only review of local changes, commits, ranges, or modules for evidence-backed defects | None |
 | [`review-pr`](skills/review-pr/SKILL.md) | Review exact GitHub PR diffs, linked issues, CI, and review threads (explicit runs prepare locally and reply/resolve fixed threads by default) | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) |
 | [`submit-pr`](skills/submit-pr/SKILL.md) | Submit or update a GitHub PR, check related issues, and follow up when authorized | [`git-commit`](skills/git-commit/SKILL.md) |
