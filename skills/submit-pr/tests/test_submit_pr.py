@@ -28,7 +28,7 @@ def make_args(update: bool = False, **over: object) -> argparse.Namespace:
         "head_branch": None, "protected_branch": [], "title": None if update else "feat(cli): lean pr",
         "context": None if update else "Ctx.", "changes": None if update else "Chg.", "verification": None if update else "- OK.",
         "issue": [], "related_pr": [], "issue_policy": "neutral", "ui_change": False, "media": [], "media_files": [],
-        "screenshots_incomplete": False, "media_incomplete": False, "draft": False, "expected_head_sha": None,
+        "screenshots_incomplete": False, "media_incomplete": False, "draft": False, "expected_head_sha": None, "expected_plan_sha256": None,
         "update_existing": update, "pr": None, "body_file": None, "allow_media_change": False, "allow_stale_references": False,
         "expected_base_sha": None, "expected_pr_updated_at": None, "expected_pr_body_sha256": None,
         "expected_pr_title": None, "expected_new_body_sha256": None,
@@ -99,6 +99,10 @@ class SubmitPRTests(unittest.TestCase):
             with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(updated.encode("utf-8")), encoding="utf-8")):
                 self.assertEqual(sp.apply_pr_body_updates(tricky, make_args(True, body_file="-")), updated)
 
+            bf.write_bytes(updated.replace("\r\n", "\n").encode())
+            preserved = sp.apply_pr_body_updates(tricky, make_args(True, body_file=str(bf)))
+            self.assertEqual(preserved.split("## 截图 / Screenshots")[1], tricky.split("## 截图 / Screenshots")[1])
+            self.assertIn("New.", preserved)
             no_media = "## 背景 / Context\n\nCtx\n\n## 变更内容 / Changes\n\nOld\n"
             ref_doc = "## 变更内容 / Changes\n\nOld\n\n## 截图 / Screenshots\n\n![A][r]\n\n[r]: https://example.com/r.png\n"
             for remote_txt, bad_txt in (
@@ -132,7 +136,7 @@ class SubmitPRTests(unittest.TestCase):
                         "body": Path(cmd[cmd.index("--body-file") + 1]).read_text(encoding="utf-8"), "isDraft": False,
                         "isCrossRepository": False, "closingIssuesReferences": [], "headRepository": {"name": "project"}, "headRepositoryOwner": {"login": "acme"},
                     })
-                    return subprocess.CompletedProcess(cmd, 0, "https://github.com/acme/project/pull/7\n", "")
+                    return subprocess.CompletedProcess(cmd, int("--attach" in cmd), "https://github.com/acme/project/pull/7\n", "")
                 return subprocess.run(cmd, cwd=cwd, check=False, capture_output=True, text=True)
 
             with ExitStack() as st:
@@ -141,17 +145,43 @@ class SubmitPRTests(unittest.TestCase):
                 st.enter_context(patch.object(sp, "run_json", side_effect=fake_json))
                 st.enter_context(patch.object(sp, "run_command", side_effect=fake_run))
 
-                self.assertEqual(sp.plan_command(make_args(), repo)["planned_branch_action"], "current")
-                self.assertEqual(sp.apply_command(make_args(command="apply", expected_head_sha=head_sha), repo)["pr_action"], "created")
-                self.assertEqual(sp.apply_command(make_args(command="apply", expected_head_sha=head_sha), repo)["pr_action"], "reused")
+                plan = sp.plan_command(make_args(), repo)
+                self.assertEqual(plan["planned_branch_action"], "current")
+                with self.assertRaisesRegex(sp.SubmitPRError, "expected-plan-sha256"):
+                    sp.apply_command(make_args(command="apply"), repo)
+                create = make_args(command="apply", expected_head_sha=head_sha, expected_plan_sha256=plan["plan_sha256"])
+                self.assertEqual(sp.apply_command(create, repo)["pr_action"], "created")
+                self.assertEqual(sp.apply_command(create, repo)["pr_action"], "reused")
 
                 prs[0]["title"] = "changed on github"
                 with self.assertRaises(sp.SubmitPRError):
-                    sp.apply_command(make_args(command="apply"), repo)
+                    sp.apply_command(create, repo)
 
                 prs.clear()
                 git(repo, "checkout", "--detach", "HEAD")
-                res = sp.apply_command(make_args(command="apply", head_branch="feat/detached"), repo)
+                args = make_args(head_branch="feat/detached")
+                args.expected_plan_sha256 = sp.plan_command(args, repo)["plan_sha256"]
+                # A sibling commit appears remotely between preview and apply.
+                sibling = git(repo, "commit-tree", "HEAD^{tree}", "-p", "main", "-m", "parallel")
+                git(repo, "push", "origin", f"{sibling}:refs/heads/feat/detached")
+                with self.assertRaisesRegex(sp.SubmitPRError, "changed after preview"):
+                    sp.apply_command(args, repo)
+                self.assertFalse(prs)
+                self.assertEqual(git(repo, "branch", "--list", "feat/detached*"), "")
+                self.assertEqual(git(bare, "rev-parse", "feat/detached"), sibling)
+                self.assertEqual(git(bare, "branch", "--list", "feat/detached-2"), "")
+                image = Path(tmp) / "shot.png"
+                image.write_bytes(b"png")
+                args.media_files = [sp.MediaAttachment("screenshot", "Shot", str(image))]
+                refreshed = sp.plan_command(args, repo)
+                self.assertEqual(refreshed["head_branch"], "feat/detached-2")
+                args.expected_plan_sha256 = refreshed["plan_sha256"]
+                res = sp.apply_command(args, repo)
+                self.assertTrue(res["needs_media"])
+                self.assertEqual(res["pr_verification"]["attachments_status"], "partial_failure")
+                reused = sp.apply_command(args, repo)
+                self.assertTrue(reused["needs_media"])
+                self.assertEqual(reused["pr_verification"]["attachments_status"], "skipped_reused_pr")
                 self.assertEqual((res["branch_action"], git(repo, "branch", "--show-current")), ("created", ""))
 
     def test_update_existing_drift_locks_pagination_and_recovery(self) -> None:
@@ -227,6 +257,10 @@ class SubmitPRTests(unittest.TestCase):
                 st.enter_context(patch.object(sp, "run_json", side_effect=fake_json))
                 st.enter_context(patch.object(sp, "run_command", side_effect=fake_run))
 
+                pr["closingIssuesReferences"] = [{"number": 9}]
+                with self.assertRaisesRegex(sp.SubmitPRError, "auto-closing"):
+                    sp.inspect_command(make_args(command="inspect", issue_policy="forbid"), repo)
+                pr["closingIssuesReferences"] = []
                 insp = sp.inspect_command(make_args(command="inspect"), repo)
                 tokens = {i["token"] for i in insp["drift_signals"]["stale_reference_candidates"]}
                 self.assertTrue({"OldHelper.swift", "LegacyFooManager"} <= tokens)
