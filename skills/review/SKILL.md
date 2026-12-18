@@ -1,6 +1,6 @@
 ---
 name: review
-description: 审查本地工作树、提交、range、文件或模块，找出有证据的缺陷。GitHub PR 审查使用 review-pr；代码清理使用 code-maintenance。
+description: 只读审查本地工作树、提交、range、文件或模块，找出有证据的功能缺陷、回归与安全边界问题。GitHub PR 审查使用 review-pr；代码简化、清理与文档维护使用 code-maintenance。
 ---
 
 # 通用代码审查
