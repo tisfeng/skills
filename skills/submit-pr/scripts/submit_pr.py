@@ -903,9 +903,20 @@ def list_open_prs(
     return _finalize_open_prs(repo_root, repository, base, out, detailed=detailed, allow_multiple=allow_multiple, from_rest=False)
 
 
+def _non_media_sections(body: str) -> tuple[str, list[tuple[str, str]], tuple[str, ...]]:
+    parsed = parse_pr_body(body)
+    non_media = [
+        (sec.heading_line.strip(), sec.content)
+        for sec in parsed.sections
+        if sec.key != "media"
+    ]
+    return normalize_newlines(parsed.preamble).strip(), non_media, parsed.duplicate_keys
+
+
 def verify_pr(
     pr: dict[str, Any], plan: dict[str, Any],
-    *, require_head_sha: bool = True, require_base_sha: bool = False, check_body: bool = True, exact_trailing: bool = False,
+    *, require_head_sha: bool = True, require_base_sha: bool = False, check_body: bool = True,
+    exact_trailing: bool = False, ignore_media_section: bool = False,
 ) -> None:
     expected = {
         "state": "OPEN", "baseRefName": plan["base"], "headRefName": plan["head_branch"],
@@ -923,6 +934,11 @@ def verify_pr(
         actual_body = pr.get("body")
         if not isinstance(actual_body, str):
             mismatches.append("body is missing")
+        elif ignore_media_section:
+            act_pre, act_secs, act_dups = _non_media_sections(actual_body)
+            exp_pre, exp_secs, _ = _non_media_sections(plan["body"])
+            if act_dups or act_pre != exp_pre or act_secs != exp_secs:
+                mismatches.append("non-media body sections differ from the expected PR body")
         elif exact_trailing:
             if not bodies_equal(actual_body, plan["body"]):
                 mismatches.append("body differs from the expected PR body")
@@ -1068,12 +1084,15 @@ def analyze_pr_drift(
     stale_candidates: list[dict[str, str]] = []
     seen_stale: set[tuple[str, str]] = set()
 
-    # Pre-filter unquoted deleted paths against PR text before any Git object lookup.
+    # Pre-filter unquoted deleted paths with cheap substring checks before compiling boundary regexes.
+    combined_text = "\n".join(text for _, text in scan_sections)
     mentioned_deleted: list[tuple[str, str]] = []
     for tok in sorted(deleted_path_set):
+        if tok not in combined_text:
+            continue
         pat = re.compile(rf"(?<![A-Za-z0-9_/-]){re.escape(tok)}(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])")
         for sec_name, text in scan_sections:
-            if pat.search(text):
+            if tok in text and pat.search(text):
                 mentioned_deleted.append((sec_name, tok))
 
     batch_specs: list[str] = []
@@ -1107,6 +1126,19 @@ def analyze_pr_drift(
             raise SubmitPRError(f"git grep failed: {err}") from err
         present_idents = set(grep_res.stdout.splitlines()) if grep_res.returncode in (0, 1) else set(unique_idents)
         missing_idents = [tok for tok in unique_idents if tok not in present_idents]
+        # `git grep -o` can shadow a shorter token when a longer overlapping token matches first.
+        overlapping = [tok for tok in missing_idents if any(tok != p and tok in p for p in present_idents)]
+        for tok in overlapping:
+            try:
+                solo = subprocess.run(
+                    ["git", "grep", "-I", "-F", "-q", "-e", tok, head_sha],
+                    cwd=repo_root, capture_output=True, check=False, timeout=60,
+                )
+            except (OSError, subprocess.TimeoutExpired) as err:
+                raise SubmitPRError(f"git grep failed: {err}") from err
+            if solo.returncode == 0:
+                present_idents.add(tok)
+        missing_idents = [tok for tok in missing_idents if tok not in present_idents]
         if missing_idents:
             deleted_blob = _deleted_diff_lines(repo_root, f"{base_sha}...{head_sha}")
             if can_diff_remote_head:
@@ -1862,7 +1894,7 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
                 f"open PR #{open_prs[0].get('number')} already exists at head {open_prs[0].get('headRefOid')}; "
                 "use inspect and --update-existing to run drift check before pushing new commits"
             )
-        verify_pr(open_prs[0], plan, require_head_sha=False, check_body=not files)
+        verify_pr(open_prs[0], plan, require_head_sha=False, check_body=True, ignore_media_section=bool(files))
     elif files:
         validate_attachments(files, context.base_viewer_permission)
 
@@ -1875,7 +1907,7 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
         pr_action = "reused"
         if pr.get("headRefOid") != plan["head_sha"]:
             pr = run_json(["gh", "pr", "view", str(pr["number"]), "--repo", plan["repository"], "--json", PR_JSON_FIELDS], cwd=repo_root)
-        verify_pr(pr, plan, require_head_sha=True, check_body=not files)
+        verify_pr(pr, plan, require_head_sha=True, check_body=True, ignore_media_section=bool(files))
     else:
         upload_body = render_pr_body(content, attach_on_create=True) if files else plan["body"]
         with tempfile.TemporaryDirectory(prefix="submit-pr-") as tmpdir:
@@ -1900,9 +1932,19 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
         if res.returncode != 0:
             warning = res.stderr.strip()
         pr = run_json(["gh", "pr", "view", url, "--repo", plan["repository"], "--json", PR_JSON_FIELDS], cwd=repo_root)
-        verify_pr(pr, plan, require_head_sha=True, check_body=not files)
+        verify_pr(pr, plan, require_head_sha=True, check_body=True, ignore_media_section=bool(files))
         pr_action = "created"
 
+    verification: dict[str, Any] = {
+        "status": "passed", "state": pr.get("state"), "title": pr.get("title"),
+        "head_sha": pr.get("headRefOid"), "body_checked": "non_media_sections" if files else "full",
+    }
+    if files:
+        verification["attachments_status"] = (
+            "skipped_reused_pr" if pr_action == "reused"
+            else "partial_failure" if warning
+            else "uploaded"
+        )
     result: dict[str, Any] = {
         "mode": "apply", "repository": plan["repository"], "base_remote": plan["base_remote"], "base": plan["base"],
         "head_repository": plan["head_repository"], "head_remote": plan["head_remote"],
@@ -1910,7 +1952,7 @@ def apply_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
         "is_cross_repository": plan["is_cross_repository"], "draft": plan["draft"], "issue_policy": plan["issue_policy"],
         "branch_action": branch_action, "push_action": push_action, "pr_action": pr_action,
         "pr_number": pr.get("number"), "pr_url": pr.get("url"),
-        "pr_verification": {"status": "passed", "state": pr.get("state"), "title": pr.get("title"), "head_sha": pr.get("headRefOid")},
+        "pr_verification": verification,
         "needs_media": content.media_incomplete or (content.ui_change and not content.media and not files),
     }
     if warning:

@@ -334,6 +334,41 @@ class SubmitPRTests(unittest.TestCase):
             with patch.object(sp.subprocess, "run", return_value=fake_ambig):
                 self.assertEqual(sp._existing_git_objects(repo, ["ok", "ambig"]), {"ok"})
 
+            # Overlapping identifiers (e.g. ReviewAPI + ReviewAPIError) must not false-positive as stale.
+            (repo / "api.py").write_text("class ReviewAPIError(Exception): pass\n# old ReviewAPI note\n", encoding="utf-8")
+            git(repo, "add", "api.py")
+            git(repo, "commit", "-m", "feat: add api")
+            base_api = git(repo, "rev-parse", "HEAD")
+            (repo / "api.py").write_text("class ReviewAPIError(Exception): pass\n", encoding="utf-8")
+            git(repo, "add", "api.py")
+            git(repo, "commit", "-m", "chore: trim comment")
+            head_api = git(repo, "rev-parse", "HEAD")
+            drift = sp.analyze_pr_drift(
+                repo, base_api, {"headRefOid": base_api, "baseRefOid": base_api, "commits": [], "files": []},
+                head_api, [{"hash": head_api, "subject": "chore: trim comment"}], ["api.py"],
+                "## 变更内容 / Changes\n\nKeep `ReviewAPI` and `ReviewAPIError`.\n", "chore: trim",
+            )
+            self.assertEqual(drift["stale_reference_candidates"], [])
+
+            # verify_pr with ignore_media_section allows media updates but still catches non-media tampering.
+            base_plan = {
+                "repository": "acme/project", "base": "main", "head_branch": "feat/demo", "head_repository": "acme/project",
+                "head_sha": head_sha, "title": "feat(cli): lean pr", "draft": False, "is_cross_repository": False,
+                "issue_policy": "neutral",
+                "body": "## 背景 / Context\n\nCtx\n\n## 变更内容 / Changes\n\nChg\n\n## 截图 / Screenshots\n\nN/A\n",
+            }
+            pr_ok = {
+                "number": 7, "url": "https://github.com/acme/project/pull/7", "state": "OPEN", "baseRefName": "main",
+                "headRefName": "feat/demo", "headRefOid": head_sha, "title": "feat(cli): lean pr", "isDraft": False,
+                "isCrossRepository": False, "closingIssuesReferences": [],
+                "headRepository": {"name": "project"}, "headRepositoryOwner": {"login": "acme"},
+                "body": "## 背景 / Context\n\nCtx\n\n## 变更内容 / Changes\n\nChg\n\n## 截图 / Screenshots\n\n![Img](https://example.com/1.png)\n",
+            }
+            sp.verify_pr(pr_ok, base_plan, ignore_media_section=True)
+            pr_tampered = {**pr_ok, "body": pr_ok["body"].replace("Chg", "Tampered")}
+            with self.assertRaisesRegex(sp.SubmitPRError, "non-media body sections"):
+                sp.verify_pr(pr_tampered, base_plan, ignore_media_section=True)
+
 
 if __name__ == "__main__":
     unittest.main()
