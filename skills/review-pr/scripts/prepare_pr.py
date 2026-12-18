@@ -265,8 +265,14 @@ def prepare_worktree_checkout(
         else:
             if existing_info["upstream"]:
                 raise PrepareError(f"Merged review branch '{review_branch}' must remain local-only.")
-            if not (is_ancestor(wt_path, head_oid, actual_head) and is_ancestor(wt_path, base_oid, actual_head)):
-                raise PrepareError(f"Review worktree '{wt_path}' is not a valid head/base merge.")
+            parents = git_out(wt_path, "show", "-s", "--format=%P", actual_head).split()
+            valid_merge = (
+                (actual_head == head_oid and is_ancestor(wt_path, base_oid, head_oid))
+                or (actual_head == base_oid and is_ancestor(wt_path, head_oid, base_oid))
+                or set(parents) == {head_oid, base_oid}
+            )
+            if not valid_merge:
+                raise PrepareError(f"Review worktree '{wt_path}' is not an exact head/base merge (extra local commits or mismatched parents).")
     else:
         if wt_path.exists():
             raise PrepareError(f"Worktree path '{wt_path}' already exists without branch '{review_branch}'.")
