@@ -25,7 +25,10 @@ def validate_literal(name: str) -> str:
         raise ValueError(f"Invalid literal branch name: {name!r}")
     if any(part == "" or part.startswith(".") or part.endswith((".", ".lock")) for part in name.split("/")):
         raise ValueError(f"Invalid literal branch name: {name!r}")
-    result = subprocess.run(["git", "check-ref-format", "--branch", name], capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run(["git", "check-ref-format", "--branch", name], capture_output=True, text=True, check=False, timeout=10)
+    except subprocess.TimeoutExpired as err:
+        raise ValueError(f"Git timed out validating branch {name!r}") from err
     if result.returncode:
         raise ValueError(f"Invalid literal branch name: {name!r}")
     return name
