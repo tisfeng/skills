@@ -510,22 +510,21 @@ def main() -> int:
     parser.add_argument("pr_ref", help="PR URL, owner/repo#N, or N")
     args = parser.parse_args()
 
-    if args.worktree and args.reuse_branch:
-        print("error: --reuse-branch cannot be combined with --worktree.", file=sys.stderr)
-        return 1
-
     try:
+        if args.worktree and args.reuse_branch:
+            raise PrepareError("--reuse-branch cannot be combined with --worktree.")
         receipt = prepare(args)
         if args.json:
             print(json.dumps(receipt, ensure_ascii=False))
         else:
             print(f"Prepared PR #{receipt['number']} on {receipt['checkout']['branch']} ({receipt['checkout']['path']})")
         return 0
-    except PrepareError as err:
+    except (PrepareError, OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+        exit_code = err.exit_code if isinstance(err, PrepareError) else 1
         print(f"error: {err}", file=sys.stderr)
         if args.json:
-            print(json.dumps({"schema_version": 3, "status": "failed", "exit_code": err.exit_code, "error": str(err)}, ensure_ascii=False))
-        return err.exit_code
+            print(json.dumps({"schema_version": 3, "status": "failed", "exit_code": exit_code, "error": str(err)}, ensure_ascii=False))
+        return exit_code
 
 
 if __name__ == "__main__":
