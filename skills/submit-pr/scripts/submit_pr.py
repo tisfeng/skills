@@ -53,7 +53,7 @@ PATH_SUFFIX_RE = re.compile(r"\.(?:py|swift|m|mm|h|hpp|c|cpp|ts|tsx|js|jsx|md|js
 IDENT_TOKEN_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]{3,}|[A-Za-z0-9_]+\.[A-Za-z0-9_]+)$")
 TITLE_RE = re.compile(
     r"^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
-    r"(?:\([a-z0-9][a-z0-9._/-]*\))?!?:\s+\S.*$"
+    r"(?:\([^()\s]+\))?!?:\s+\S.*$"
 )
 ISSUE_RES = (
     re.compile(r"^#[1-9]\d*$"),
@@ -170,8 +170,16 @@ def optional_git_locks() -> Iterator[None]:
             os.environ["GIT_OPTIONAL_LOCKS"] = prev
 
 
-def run_command(cmd: Sequence[str], *, cwd: Path, check: bool = True) -> subprocess.CompletedProcess[str]:
-    res = subprocess.run(list(cmd), cwd=cwd, check=False, capture_output=True, text=True)
+COMMAND_TIMEOUT_SECONDS = 120
+
+
+def run_command(
+    cmd: Sequence[str], *, cwd: Path, check: bool = True, timeout: int = COMMAND_TIMEOUT_SECONDS,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        res = subprocess.run(list(cmd), cwd=cwd, check=False, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise SubmitPRError(f"command failed: {' '.join(cmd)}\n{err}") from err
     if check and res.returncode != 0:
         detail = res.stderr.strip() or res.stdout.strip()
         raise SubmitPRError(f"command failed ({res.returncode}): {' '.join(cmd)}\n{detail}")
@@ -526,22 +534,82 @@ def select_unique(candidates: Sequence[str], desc: str) -> str:
 
 def resolve_repository_context(args: argparse.Namespace, repo_root: Path) -> RepositoryContext:
     remotes, push_repos, push_urls = inspect_remotes(repo_root)
-    unique_repos = list(dict.fromkeys([*remotes.values(), *push_repos.values()]))
     requested = args.repo or os.environ.get("GH_REPO")
-    if requested and all(r.casefold() != requested.casefold() for r in unique_repos):
-        unique_repos.append(requested)
+    current = git_out(repo_root, "branch", "--show-current") or None
+    cfg = read_branch_config(repo_root, current)
+    upstream = cfg.get(f"branch.{current}.remote") if current else None
+    push_remote = cfg.get(f"branch.{current}.pushremote") if current else None
+    push_default = cfg.get("remote.pushdefault")
 
-    if len(unique_repos) == 1:
-        infos = {unique_repos[0]: github_repo_info(repo_root, unique_repos[0])}
+    infos_by_key: dict[str, RepositoryInfo] = {}
+    attempted: set[str] = set()
+    first_error: SubmitPRError | None = None
+
+    def fetch_infos(targets: Sequence[str], *, ignore_errors: bool = False) -> None:
+        nonlocal first_error
+        todo = list(dict.fromkeys(
+            r for r in targets
+            if r and r.casefold() not in infos_by_key and (not ignore_errors or r.casefold() not in attempted)
+        ))
+        if not todo:
+            return
+
+        def _query(repo: str) -> tuple[str, RepositoryInfo | None, SubmitPRError | None]:
+            try:
+                return repo, github_repo_info(repo_root, repo), None
+            except SubmitPRError as err:
+                if ignore_errors:
+                    return repo, None, err
+                raise
+
+        if len(todo) == 1:
+            results = [_query(todo[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(todo))) as pool:
+                results = list(pool.map(_query, todo))
+        for repo, info, err in results:
+            attempted.add(repo.casefold())
+            if err is not None and first_error is None:
+                first_error = err
+            if info is not None:
+                infos_by_key[repo.casefold()] = info
+                infos_by_key[info.name_with_owner.casefold()] = info
+
+    def info_for(repo: str | None) -> RepositoryInfo | None:
+        return infos_by_key.get(repo.casefold()) if repo else None
+
+    # Query only explicitly requested or high-signal remotes first so extra contributor remotes
+    # (e.g. from PR reviews) do not cause O(remotes) API calls or fail on deleted forks.
+    priority_remotes = [
+        r for r in (args.base_remote, args.head_remote, push_remote, push_default, upstream, "upstream", "origin")
+        if r and (r in remotes or r in push_repos)
+    ]
+    priority_repos = [
+        *( [requested] if requested else [] ),
+        *(remotes[r] for r in priority_remotes if r in remotes),
+        *(push_repos[r] for r in priority_remotes if r in push_repos),
+    ]
+    if priority_repos:
+        fetch_infos(priority_repos, ignore_errors=False)
     else:
-        with ThreadPoolExecutor(max_workers=min(4, len(unique_repos))) as pool:
-            infos = dict(zip(unique_repos, pool.map(lambda r: github_repo_info(repo_root, r), unique_repos)))
+        all_repos = list(dict.fromkeys([*remotes.values(), *push_repos.values()]))
+        fetch_infos(all_repos, ignore_errors=True)
+        if not infos_by_key and first_error is not None:
+            raise first_error
 
     if requested:
-        base_info = next((i for r, i in infos.items() if r.casefold() == requested.casefold()), None) or github_repo_info(repo_root, requested)
+        base_info = info_for(requested)
+        if base_info is None:
+            fetch_infos([requested], ignore_errors=False)
+            base_info = info_for(requested)
+        assert base_info is not None
     else:
-        base_repo = select_unique([i.root for i in infos.values()], "base repository (--repo)")
-        base_info = next((i for i in infos.values() if i.name_with_owner.casefold() == base_repo.casefold()), None) or github_repo_info(repo_root, base_repo)
+        base_repo = select_unique([i.root for i in infos_by_key.values()], "base repository (--repo)")
+        base_info = info_for(base_repo)
+        if base_info is None:
+            fetch_infos([base_repo], ignore_errors=False)
+            base_info = info_for(base_repo)
+        assert base_info is not None
     base_repo = base_info.name_with_owner
 
     if args.base_remote:
@@ -551,29 +619,41 @@ def resolve_repository_context(args: argparse.Namespace, repo_root: Path) -> Rep
     else:
         base_remote = select_unique([r for r, repo in remotes.items() if repo.casefold() == base_repo.casefold()], "base remote (--base-remote)")
 
-    current = git_out(repo_root, "branch", "--show-current") or None
-    cfg = read_branch_config(repo_root, current)
-    upstream = cfg.get(f"branch.{current}.remote") if current else None
-    push_remote = cfg.get(f"branch.{current}.pushremote") if current else None
-    push_default = cfg.get("remote.pushdefault")
-
     if args.head_remote:
+        if args.head_remote not in push_repos:
+            raise SubmitPRError(f"head remote is not a GitHub remote: {args.head_remote}")
+        fetch_infos([push_repos[args.head_remote]], ignore_errors=False)
         head_candidates = [args.head_remote]
     else:
         head_candidates = [
             c for c in (push_remote, push_default)
-            if c and c in push_repos and infos[push_repos[c]].root.casefold() == base_repo.casefold()
+            if c and c in push_repos and (ci := info_for(push_repos[c])) is not None and ci.root.casefold() == base_repo.casefold()
         ][:1]
         if not head_candidates:
-            head_candidates = [r for r, repo in push_repos.items() if infos[repo].root.casefold() == base_repo.casefold() and repo.casefold() != base_repo.casefold()]
-        if not head_candidates and upstream in push_repos and infos[push_repos[upstream]].root.casefold() == base_repo.casefold():
+            # Prefer a writable fork already in priority infos before scanning unrelated remotes.
+            def _is_writable_fork(info: RepositoryInfo | None) -> bool:
+                if info is None or info.root.casefold() != base_repo.casefold() or info.name_with_owner.casefold() == base_repo.casefold():
+                    return False
+                return info.viewer_permission is None or info.viewer_permission in UPLOAD_PERMISSIONS
+
+            head_candidates = [r for r, repo in push_repos.items() if _is_writable_fork(info_for(repo))]
+            # When the base repo is read-only, scan remaining remotes for a writable fork before falling back to upstream.
+            if not head_candidates and base_info.viewer_permission is not None and base_info.viewer_permission not in UPLOAD_PERMISSIONS:
+                remaining = [repo for repo in push_repos.values() if repo.casefold() not in infos_by_key]
+                fetch_infos(remaining, ignore_errors=True)
+                head_candidates = [r for r, repo in push_repos.items() if _is_writable_fork(info_for(repo))]
+        if not head_candidates and upstream in push_repos and (ui := info_for(push_repos[upstream])) is not None and ui.root.casefold() == base_repo.casefold():
             head_candidates = [upstream]
         if not head_candidates:
             head_candidates = [base_remote]
     head_remote = select_unique(head_candidates, "head remote (--head-remote)")
     if head_remote not in push_repos:
         raise SubmitPRError(f"head remote is not a GitHub remote: {head_remote}")
-    head_info = infos[push_repos[head_remote]]
+    head_info = info_for(push_repos[head_remote])
+    if head_info is None:
+        fetch_infos([push_repos[head_remote]], ignore_errors=False)
+        head_info = info_for(push_repos[head_remote])
+    assert head_info is not None
     if head_info.root.casefold() != base_repo.casefold():
         raise SubmitPRError(f"head repository {head_info.name_with_owner} is not in the {base_repo} fork network")
 
@@ -883,6 +963,44 @@ def _diff_name_status_deleted(repo_root: Path, diff_range: str) -> list[str]:
     return deleted
 
 
+VALID_GIT_OBJECT_TYPES = {"blob", "tree", "commit", "tag"}
+
+
+def _existing_git_objects(repo_root: Path, specs: Sequence[str]) -> set[str]:
+    """Batch-check Git object existence in one `git cat-file --batch-check` process."""
+    unique = list(dict.fromkeys(specs))
+    if not unique:
+        return set()
+    batch = [s for s in unique if "\n" not in s and "\r" not in s]
+    fallback = [s for s in unique if "\n" in s or "\r" in s]
+    found: set[str] = set()
+    if batch:
+        try:
+            res = subprocess.run(
+                ["git", "cat-file", "--batch-check=%(objecttype)"],
+                cwd=repo_root,
+                input=("\n".join(batch) + "\n").encode("utf-8"),
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired) as err:
+            raise SubmitPRError(f"git cat-file --batch-check failed: {err}") from err
+        if res.returncode != 0:
+            raise SubmitPRError(f"git cat-file --batch-check failed: {res.stderr.decode('utf-8', errors='replace').strip()}")
+        raw_out = res.stdout.decode("utf-8", errors="replace")
+        lines = raw_out[:-1].split("\n") if raw_out.endswith("\n") else (raw_out.split("\n") if raw_out else [])
+        if len(lines) != len(batch):
+            raise SubmitPRError("git cat-file --batch-check returned unexpected output line count")
+        for spec, line in zip(batch, lines):
+            if line in VALID_GIT_OBJECT_TYPES or line.endswith(" submodule"):
+                found.add(spec)
+    for spec in fallback:
+        if run_command(["git", "cat-file", "-e", spec], cwd=repo_root, check=False).returncode == 0:
+            found.add(spec)
+    return found
+
+
 def _deleted_diff_lines(repo_root: Path, diff_range: str) -> str:
     raw = run_command(["git", "diff", "--no-ext-diff", "--no-color", "-U0", diff_range], cwd=repo_root).stdout
     return "\n".join(line[1:] for line in raw.splitlines() if line.startswith("-") and not line.startswith("--- "))
@@ -949,30 +1067,44 @@ def analyze_pr_drift(
     deleted_path_set = set(deleted_in_diff) | set(removed_files_vs_remote)
     stale_candidates: list[dict[str, str]] = []
     seen_stale: set[tuple[str, str]] = set()
+
+    # Pre-filter unquoted deleted paths against PR text before any Git object lookup.
+    mentioned_deleted: list[tuple[str, str]] = []
+    for tok in sorted(deleted_path_set):
+        pat = re.compile(rf"(?<![A-Za-z0-9_/-]){re.escape(tok)}(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])")
+        for sec_name, text in scan_sections:
+            if pat.search(text):
+                mentioned_deleted.append((sec_name, tok))
+
+    batch_specs: list[str] = []
+    for _, tok in path_candidates:
+        batch_specs.append(f"{head_sha}:{tok}")
+        if tok not in deleted_path_set:
+            batch_specs.append(f"{base_sha}:{tok}")
+    for _, tok in mentioned_deleted:
+        batch_specs.append(f"{head_sha}:{tok}")
+    existing_objs = _existing_git_objects(repo_root, batch_specs)
+
     for sec_name, tok in path_candidates:
-        exists_at_head = run_command(["git", "cat-file", "-e", f"{head_sha}:{tok}"], cwd=repo_root, check=False).returncode == 0
-        if not exists_at_head and (
-            tok in deleted_path_set
-            or run_command(["git", "cat-file", "-e", f"{base_sha}:{tok}"], cwd=repo_root, check=False).returncode == 0
-        ):
+        exists_at_head = f"{head_sha}:{tok}" in existing_objs
+        if not exists_at_head and (tok in deleted_path_set or f"{base_sha}:{tok}" in existing_objs):
             seen_stale.add((sec_name, tok))
             stale_candidates.append({"token": tok, "section": sec_name, "reason": "deleted_or_missing_path"})
 
-    for tok in sorted(deleted_path_set):
-        if run_command(["git", "cat-file", "-e", f"{head_sha}:{tok}"], cwd=repo_root, check=False).returncode == 0:
-            continue
-        pat = re.compile(rf"(?<![A-Za-z0-9_/-]){re.escape(tok)}(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])")
-        for sec_name, text in scan_sections:
-            if (sec_name, tok) not in seen_stale and pat.search(text):
-                seen_stale.add((sec_name, tok))
-                stale_candidates.append({"token": tok, "section": sec_name, "reason": "deleted_or_missing_path"})
+    for sec_name, tok in mentioned_deleted:
+        if (sec_name, tok) not in seen_stale and f"{head_sha}:{tok}" not in existing_objs:
+            seen_stale.add((sec_name, tok))
+            stale_candidates.append({"token": tok, "section": sec_name, "reason": "deleted_or_missing_path"})
 
     if ident_candidates:
         unique_idents = sorted({tok for _, tok in ident_candidates})
-        grep_res = subprocess.run(
-            ["git", "grep", "-I", "-F", "-o", "-h", "-f", "-", head_sha, "--", ":(exclude)docs/histories/"],
-            cwd=repo_root, input="\n".join(unique_idents) + "\n", text=True, capture_output=True, check=False,
-        )
+        try:
+            grep_res = subprocess.run(
+                ["git", "grep", "-I", "-F", "-o", "-h", "-f", "-", head_sha],
+                cwd=repo_root, input="\n".join(unique_idents) + "\n", text=True, capture_output=True, check=False, timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired) as err:
+            raise SubmitPRError(f"git grep failed: {err}") from err
         present_idents = set(grep_res.stdout.splitlines()) if grep_res.returncode in (0, 1) else set(unique_idents)
         missing_idents = [tok for tok in unique_idents if tok not in present_idents]
         if missing_idents:

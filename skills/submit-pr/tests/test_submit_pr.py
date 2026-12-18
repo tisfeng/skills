@@ -268,5 +268,72 @@ class SubmitPRTests(unittest.TestCase):
                 self.assertEqual(state["edits"], 1)
 
 
+    def test_resolve_context_skips_unrelated_contributor_remotes_and_allows_mixed_case_scope(self) -> None:
+        self.assertEqual(sp.validate_title_text("feat(SwiftUI): add panel"), "feat(SwiftUI): add panel")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, bare, _, head_sha = seed_repo(Path(tmp))
+            queried: list[str] = []
+
+            def fake_repo_info(_root: Path, repository: str) -> sp.RepositoryInfo:
+                queried.append(repository)
+                if repository == "acme/project":
+                    return sp.RepositoryInfo("acme/project", "main", False, None, "WRITE")
+                raise sp.SubmitPRError(f"deleted fork: {repository}")
+
+            remotes = {
+                "origin": "acme/project",
+                "contrib1": "contrib1/project",
+                "deleted-fork": "ghost/project",
+            }
+            push_urls = {"origin": str(bare), "contrib1": "https://github.com/contrib1/project.git", "deleted-fork": "https://github.com/ghost/project.git"}
+            with (
+                patch.object(sp, "inspect_remotes", return_value=(remotes, dict(remotes), push_urls)),
+                patch.object(sp, "github_repo_info", side_effect=fake_repo_info),
+            ):
+                ctx = sp.resolve_repository_context(make_args(), repo)
+            self.assertEqual((ctx.base_repository, ctx.base_remote, ctx.head_remote), ("acme/project", "origin", "origin"))
+            self.assertEqual(queried, ["acme/project"])
+
+            # Contributor with read-only origin + branch tracking origin/main still discovers writable fork.
+            git(repo, "config", "branch.feat/demo.remote", "origin")
+            fork_remotes = {"origin": "acme/project", "fork": "alice/project"}
+            fork_urls = {"origin": str(bare), "fork": "https://github.com/alice/project.git"}
+
+            def fake_fork_info(_root: Path, repository: str) -> sp.RepositoryInfo:
+                if repository == "acme/project":
+                    return sp.RepositoryInfo("acme/project", "main", False, None, "READ")
+                return sp.RepositoryInfo("alice/project", "main", True, "acme/project", "ADMIN")
+
+            with (
+                patch.object(sp, "inspect_remotes", return_value=(fork_remotes, dict(fork_remotes), fork_urls)),
+                patch.object(sp, "github_repo_info", side_effect=fake_fork_info),
+            ):
+                ctx_fork = sp.resolve_repository_context(make_args(), repo)
+            self.assertEqual((ctx_fork.base_remote, ctx_fork.head_remote, ctx_fork.head_repository), ("origin", "fork", "alice/project"))
+
+            # Non-priority custom remote failure surfaces original error without duplicate queries.
+            git(repo, "config", "--unset", "branch.feat/demo.remote")
+            custom_calls: list[str] = []
+
+            def fail_once(_root: Path, repository: str) -> sp.RepositoryInfo:
+                custom_calls.append(repository)
+                raise sp.SubmitPRError("gh auth failed")
+
+            with (
+                patch.object(sp, "inspect_remotes", return_value=({"github": "acme/project"}, {"github": "acme/project"}, {"github": str(bare)})),
+                patch.object(sp, "github_repo_info", side_effect=fail_once),
+                self.assertRaisesRegex(sp.SubmitPRError, "gh auth failed"),
+            ):
+                sp.resolve_repository_context(make_args(), repo)
+            self.assertEqual(custom_calls, ["acme/project"])
+
+            # _existing_git_objects isolates CR-containing specs and rejects ambiguous outputs.
+            found = sp._existing_git_objects(repo, [f"{head_sha}:bad\rpath", f"{head_sha}:a.txt", f"{head_sha}:missing.txt"])
+            self.assertEqual(found, {f"{head_sha}:a.txt"})
+            fake_ambig = subprocess.CompletedProcess([], 0, b"blob\nfoo ambiguous\n", b"")
+            with patch.object(sp.subprocess, "run", return_value=fake_ambig):
+                self.assertEqual(sp._existing_git_objects(repo, ["ok", "ambig"]), {"ok"})
+
+
 if __name__ == "__main__":
     unittest.main()
