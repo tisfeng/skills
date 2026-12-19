@@ -274,7 +274,6 @@ class SubmitPRTests(unittest.TestCase):
                         elif state["mutate_on_push"] == "base":
                             tip = git(repo, "commit-tree", "main^{tree}", "-p", "main", "-m", "advance again")
                             git(repo, "push", "origin", f"{tip}:refs/heads/main")
-                            pr["baseRefOid"] = tip
                     return res
                 if cmd[:3] == ["gh", "pr", "edit"]:
                     state["edits"] = int(state["edits"]) + 1
@@ -326,9 +325,13 @@ class SubmitPRTests(unittest.TestCase):
                 git(repo, "add", "-A")
                 git(repo, "commit", "-m", "advance base")
                 advanced = git(repo, "rev-parse", "HEAD")
-                git(repo, "push", "origin", "main")
+                git(repo, "push", str(bare), "main")
                 git(repo, "checkout", "feat/demo")
-                pr.update(baseRefOid=advanced, mergeable="CONFLICTING")
+                stale = sp.inspect_command(make_args(command="inspect"), repo)
+                self.assertTrue(stale["drift_signals"]["base_moved_remotely"])
+                self.assertEqual((stale["base_sha"], stale["remote_base_sha"]), (base_sha, advanced))
+                # The PR metadata need not match either the live tip or the merge base.
+                pr.update(baseRefOid=first_sha, mergeable="CONFLICTING")
                 with self.assertRaisesRegex(sp.SubmitPRError, "base moved after preview"):
                     sp.apply_command(make_args(True, command="apply", body_file=str(bf), **lock_kwargs(plan)), repo)
                 self.assertEqual((state["pushes"], state["edits"]), (0, 0))
@@ -336,6 +339,8 @@ class SubmitPRTests(unittest.TestCase):
                     sp.plan_command(make_args(), repo)
                 insp = sp.inspect_command(make_args(command="inspect"), repo)
                 self.assertEqual((insp["base_sha"], insp["merge_base_sha"]), (advanced, base_sha))
+                self.assertEqual(insp["remote_pr"]["baseRefOid"], first_sha)
+                self.assertFalse(insp["drift_signals"]["base_moved_remotely"])
                 self.assertEqual(set(insp["local_range"]["files"]), {"a.txt", "NewService.swift"})
                 self.assertEqual(set(insp["drift_signals"]["incremental_files"]), {"OldHelper.swift", "NewService.swift"})
                 clean_body = clean_body.replace("Intro.", "See `BaseOnly.swift` on main.")
@@ -343,17 +348,15 @@ class SubmitPRTests(unittest.TestCase):
                 plan = sp.plan_command(make_args(True, title="refactor(core): new", body_file=str(bf)), repo)
                 self.assertFalse(plan["proposed_drift_signals"]["stale_reference_candidates"])
 
-                # Poll past a stale head, then stop on post-push base drift. Recover without another push.
-                state["stale_after_push"] = True
+                # Stop on post-push base drift. Recover without another push.
                 state["mutate_on_push"] = "base"
-                with self.assertRaisesRegex(sp.SubmitPRError, "baseRefOid moved"):
+                with self.assertRaisesRegex(sp.SubmitPRError, "base tip moved"):
                     sp.apply_command(make_args(True, command="apply", title="refactor(core): new", body_file=str(bf), **lock_kwargs(plan)), repo)
                 self.assertEqual((state["pushes"], state["edits"], pr["body"]), (1, 0, remote_body))
                 git(repo, "fetch", "origin", "main")
                 plan = sp.plan_command(make_args(True, title="refactor(core): new", body_file=str(bf)), repo)
                 res = sp.apply_command(make_args(True, command="apply", title="refactor(core): new", body_file=str(bf), expected_pr_title=plan["expected_pr_title"], **lock_kwargs(plan)), repo)
                 self.assertEqual((res["pr_action"], res["pr_verification"]["status"], state["edits"]), ("updated", "passed", 1))
-                self.assertFalse(state["stale_after_push"])
 
                 self.assertEqual((res["base_is_ancestor"], res["mergeable"]), (False, "CONFLICTING"))
                 bf.write_text(clean_body.replace("Ran 12", "Ran 13"))
@@ -363,16 +366,30 @@ class SubmitPRTests(unittest.TestCase):
                 self.assertEqual((res["push_action"], state["pushes"], state["edits"]), ("reused", 1, 2))
                 self.assertIn("kept.png", str(pr["body"]))
 
-                # 4) Concurrent remote body edit during push aborts before gh pr edit with recovery note.
+                # Complete a push and edit in one apply with unchanged, non-tip PR metadata.
                 (repo / "NewService.swift").write_text("final class NewBarService { let v = 2 }\n", encoding="utf-8")
                 git(repo, "add", "NewService.swift")
                 git(repo, "commit", "-m", "chore: v2")
                 bf.write_text(clean_body.replace("Ran 12 tests.", "Ran 15 tests."), encoding="utf-8")
                 plan2 = sp.plan_command(make_args(True, command="plan", body_file=str(bf)), repo)
+                state["mutate_on_push"] = None
+                state["pushed_once"] = False
+                state["stale_after_push"] = True
+                res = sp.apply_command(make_args(True, command="apply", body_file=str(bf), **lock_kwargs(plan2)), repo)
+                self.assertEqual((res["push_action"], res["body_updated"], res["pr_verification"]["status"]),
+                                 ("updated", True, "passed"))
+                self.assertEqual(git(bare, "rev-parse", "feat/demo"), res["head_sha"])
+                self.assertEqual(pr["body"], bf.read_text())
+                self.assertFalse(state["stale_after_push"])
+
+                # Concurrent remote body edit during push aborts before gh pr edit.
+                git(repo, "commit", "--allow-empty", "-m", "retry verification")
+                bf.write_text(clean_body.replace("Ran 12 tests.", "Ran 16 tests."))
+                plan2 = sp.plan_command(make_args(True, command="plan", body_file=str(bf)), repo)
                 state["mutate_on_push"] = "body"
                 with self.assertRaisesRegex(sp.SubmitPRError, "body changed concurrently"):
                     sp.apply_command(make_args(True, command="apply", body_file=str(bf), **lock_kwargs(plan2)), repo)
-                self.assertEqual(state["edits"], 2)
+                self.assertEqual(state["edits"], 3)
                 sibling = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other contributor")
                 git(repo, "push", "origin", f"{sibling}:refs/heads/feat/demo")
                 pr["headRefOid"] = sibling
@@ -460,7 +477,7 @@ class SubmitPRTests(unittest.TestCase):
             drift = sp.analyze_pr_drift(
                 repo, base_api, {"headRefOid": base_api, "baseRefOid": base_api, "commits": [], "files": []},
                 head_api, [{"hash": head_api, "subject": "chore: trim comment"}], ["api.py"],
-                "## 变更内容 / Changes\n\nKeep `ReviewAPI` and `ReviewAPIError`.\n", "chore: trim", merge_base=base_api,
+                "## 变更内容 / Changes\n\nKeep `ReviewAPI` and `ReviewAPIError`.\n", "chore: trim", merge_base=base_api, remote_base_sha=base_api,
             )
             self.assertEqual(drift["stale_reference_candidates"], [])
 

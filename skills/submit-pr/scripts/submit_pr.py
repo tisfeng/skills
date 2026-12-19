@@ -957,7 +957,7 @@ def _non_media_sections(body: str) -> tuple[str, list[tuple[str, str]], tuple[st
 
 def verify_pr(
     pr: dict[str, Any], plan: dict[str, Any],
-    *, require_head_sha: bool = True, require_base_sha: bool = False, check_body: bool = True,
+    *, require_head_sha: bool = True, check_body: bool = True,
     exact_trailing: bool = False, ignore_media_section: bool = False,
 ) -> None:
     expected = {
@@ -966,8 +966,6 @@ def verify_pr(
     }
     if require_head_sha:
         expected["headRefOid"] = plan["head_sha"]
-    if require_base_sha:
-        expected["baseRefOid"] = plan["base_sha"]
     mismatches = [f"{k}: expected {v!r}, got {pr.get(k)!r}" for k, v in expected.items() if pr.get(k) != v]
     num = pr.get("number")
     if type(num) is not int or num < 1 or pr.get("url") != f"https://github.com/{plan['repository']}/pull/{num}":
@@ -1067,10 +1065,9 @@ def _deleted_diff_lines(repo_root: Path, diff_range: str) -> str:
 def analyze_pr_drift(
     repo_root: Path, base_sha: str, remote_pr: dict[str, Any],
     head_sha: str, local_commits: Sequence[dict[str, str]], local_files: Sequence[str],
-    target_body: str, target_title: str, *, merge_base: str,
+    target_body: str, target_title: str, *, merge_base: str, remote_base_sha: str,
 ) -> dict[str, Any]:
     remote_head_oid = remote_pr.get("headRefOid")
-    remote_base_oid = remote_pr.get("baseRefOid")
     remote_commits = remote_pr.get("commits") if isinstance(remote_pr.get("commits"), list) else []
     remote_files = remote_pr.get("files") if isinstance(remote_pr.get("files"), list) else []
     commits_truncated = len(remote_commits) >= 100
@@ -1185,7 +1182,7 @@ def analyze_pr_drift(
         "incremental_range": incremental_range,
         "incremental_files": incremental_files,
         "head_changed": remote_head_oid != head_sha,
-        "base_moved_remotely": bool(remote_base_oid and remote_base_oid != base_sha),
+        "base_moved_remotely": remote_base_sha != base_sha,
         "remote_commits_truncated": commits_truncated,
         "remote_files_truncated": files_truncated,
         "new_local_commits": new_local_commits,
@@ -1579,6 +1576,22 @@ def _planned_branch_action(action: str) -> str:
     return {"created": "would-create", "updated": "would-update", "reused": "would-reuse", "current": "current"}[action]
 
 
+def remote_base_tip(repo_root: Path, plan: dict[str, Any], *, check: bool, note: str = "") -> str:
+    # PR baseRefOid can stay behind the branch. Match the exact ref, not a suffix match.
+    ref = f"refs/heads/{plan['base']}"
+    remote = plan["base_remote"]
+    try:
+        rows = git_out(repo_root, "ls-remote", "--heads", "--", remote, ref).splitlines()
+    except SubmitPRError as err:
+        raise SubmitPRError(f"{note}cannot read {remote}/{ref}: {err}") from err
+    tips = [row.split("\t", 1)[0] for row in rows if row.endswith(f"\t{ref}")]
+    if len(tips) != 1 or not re.fullmatch(r"[0-9a-f]{40}", tips[0]):
+        raise SubmitPRError(f"{note}missing or invalid base tip for {remote}/{ref}; re-run inspect/plan")
+    if check and tips[0] != plan["base_sha"]:
+        raise SubmitPRError(f"{note}base tip moved: expected {plan['base_sha']}, got {tips[0]}; re-run inspect/plan")
+    return tips[0]
+
+
 def _collect_update_state(
     args: argparse.Namespace, repo_root: Path, context: RepositoryContext, protected: set[str],
     *, include_remote: bool, allow_missing: bool, allow_suffix: bool, status_text: str | None, validated: set[str],
@@ -1605,6 +1618,7 @@ def _collect_update_state(
         "protected_branches": sorted(protected), "working_tree": status,
     }
     if pr is not None:
+        common["remote_base_sha"] = remote_base_tip(repo_root, common, check=include_remote)
         common.update(merge_base_sha=merge_base, base_is_ancestor=base_sha == merge_base,
                       remote_head_sha=pr.get("headRefOid"), mergeable=pr.get("mergeable") or "UNKNOWN")
     return common, pr, commits, files
@@ -1634,7 +1648,7 @@ def inspect_command(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]
             out["remote_pr"] = snap
             out["drift_signals"] = analyze_pr_drift(
                 repo_root, common["base_sha"], pr, common["head_sha"], commits, files, snap["body"], snap["title"],
-                merge_base=common["merge_base_sha"],
+                merge_base=common["merge_base_sha"], remote_base_sha=common["remote_base_sha"],
             )
     return out
 
@@ -1649,11 +1663,6 @@ def build_update_plan(
     )
     assert pr is not None
     base_sha, head_sha = common["base_sha"], common["head_sha"]
-    if include_remote and pr.get("baseRefOid") != base_sha:
-        raise SubmitPRError(
-            f"remote PR baseRefOid ({pr.get('baseRefOid')!r}) differs from fetched base ({base_sha!r}); re-run inspect/plan"
-        )
-
     snap = _remote_pr_snapshot(pr)
     _verify_pr_concurrency(
         pr,
@@ -1688,7 +1697,7 @@ def build_update_plan(
 
     drift_signals = analyze_pr_drift(
         repo_root, base_sha, pr, head_sha, commits, files, proposed_body, proposed_title,
-        merge_base=common["merge_base_sha"],
+        merge_base=common["merge_base_sha"], remote_base_sha=common["remote_base_sha"],
     )
     plan: dict[str, Any] = {
         **common,
@@ -1845,6 +1854,7 @@ def apply_update_existing(args: argparse.Namespace, repo_root: Path) -> dict[str
         exclude_pr_number=plan["pr_number"],
     )
 
+    remote_base_tip(repo_root, plan, check=True)
     branch_action = ensure_local_branch(repo_root, plan["current_branch"], plan["head_branch"], plan["head_sha"])
     push_action = push_head_branch(repo_root, context, plan["head_branch"], plan["head_sha"], expected_tip=plan["remote_head_sha"])
 
@@ -1857,15 +1867,17 @@ def apply_update_existing(args: argparse.Namespace, repo_root: Path) -> dict[str
 
     if has_title_drift or has_body_drift:
         try:
-            latest = wait_for_pr_head(repo_root, repository, pr_number, plan["head_sha"]) if push_action != "reused" else fetch_pr_view(repo_root, repository, pr_number)
+            if push_action != "reused":
+                wait_for_pr_head(repo_root, repository, pr_number, plan["head_sha"])
+            # Polling can take seconds. Refresh both snapshots immediately before editing.
+            remote_base_tip(repo_root, plan, check=True)
+            latest = fetch_pr_view(repo_root, repository, pr_number)
         except SubmitPRError as err:
             raise SubmitPRError(f"{push_note}: {err}") from err
         if latest.get("state") != "OPEN":
             raise SubmitPRError(f"{push_note}: PR state is {latest.get('state')!r}")
         if latest.get("headRefOid") != plan["head_sha"]:
             raise SubmitPRError(f"{push_note}: remote PR headRefOid is {latest.get('headRefOid')!r}, expected {plan['head_sha']!r}")
-        if latest.get("baseRefOid") != plan["base_sha"]:
-            raise SubmitPRError(f"{push_note}: PR baseRefOid moved or missing ({latest.get('baseRefOid')!r} != {plan['base_sha']!r})")
         if latest.get("baseRefName") != plan["base"] or latest.get("headRefName") != plan["head_branch"] or bool(latest.get("isDraft")) != plan["draft"]:
             raise SubmitPRError(f"{push_note}: PR base/head/draft metadata changed concurrently")
         _verify_pr_concurrency(
@@ -1906,10 +1918,10 @@ def apply_update_existing(args: argparse.Namespace, repo_root: Path) -> dict[str
             ) from err
         pr_action = "reused"
 
+    remote_base_tip(repo_root, plan, check=True, note=f"PR #{pr_number} final verification: ")
     verify_pr(
         pr, plan,
         require_head_sha=True,
-        require_base_sha=True,
         check_body=True,
         exact_trailing=True,
     )
