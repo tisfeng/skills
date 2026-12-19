@@ -272,7 +272,9 @@ class SubmitPRTests(unittest.TestCase):
                         if state["mutate_on_push"] == "body":
                             pr["body"] = str(pr["body"]) + "\n"
                         elif state["mutate_on_push"] == "base":
-                            pr["baseRefOid"] = "deadbeef" * 5
+                            tip = git(repo, "commit-tree", "main^{tree}", "-p", "main", "-m", "advance again")
+                            git(repo, "push", "origin", f"{tip}:refs/heads/main")
+                            pr["baseRefOid"] = tip
                     return res
                 if cmd[:3] == ["gh", "pr", "edit"]:
                     state["edits"] = int(state["edits"]) + 1
@@ -317,11 +319,49 @@ class SubmitPRTests(unittest.TestCase):
                 self.assertEqual(state["pushes"], 0)
                 state["capped"] = False
 
-                # 3) Post-push stale headRefOid poll retries and succeeds cleanly.
+                # The target advances independently, including a conflict and a target-only file.
+                git(repo, "checkout", "main")
+                (repo / "a.txt").write_text("conflict\n")
+                (repo / "BaseOnly.swift").write_text("struct BaseOnly {}\n")
+                git(repo, "add", "-A")
+                git(repo, "commit", "-m", "advance base")
+                advanced = git(repo, "rev-parse", "HEAD")
+                git(repo, "push", "origin", "main")
+                git(repo, "checkout", "feat/demo")
+                pr.update(baseRefOid=advanced, mergeable="CONFLICTING")
+                with self.assertRaisesRegex(sp.SubmitPRError, "base moved after preview"):
+                    sp.apply_command(make_args(True, command="apply", body_file=str(bf), **lock_kwargs(plan)), repo)
+                self.assertEqual((state["pushes"], state["edits"]), (0, 0))
+                with self.assertRaisesRegex(sp.SubmitPRError, "HEAD does not contain"):
+                    sp.plan_command(make_args(), repo)
+                insp = sp.inspect_command(make_args(command="inspect"), repo)
+                self.assertEqual((insp["base_sha"], insp["merge_base_sha"]), (advanced, base_sha))
+                self.assertEqual(set(insp["local_range"]["files"]), {"a.txt", "NewService.swift"})
+                self.assertEqual(set(insp["drift_signals"]["incremental_files"]), {"OldHelper.swift", "NewService.swift"})
+                clean_body = clean_body.replace("Intro.", "See `BaseOnly.swift` on main.")
+                bf.write_text(clean_body)
+                plan = sp.plan_command(make_args(True, title="refactor(core): new", body_file=str(bf)), repo)
+                self.assertFalse(plan["proposed_drift_signals"]["stale_reference_candidates"])
+
+                # Poll past a stale head, then stop on post-push base drift. Recover without another push.
                 state["stale_after_push"] = True
+                state["mutate_on_push"] = "base"
+                with self.assertRaisesRegex(sp.SubmitPRError, "baseRefOid moved"):
+                    sp.apply_command(make_args(True, command="apply", title="refactor(core): new", body_file=str(bf), **lock_kwargs(plan)), repo)
+                self.assertEqual((state["pushes"], state["edits"], pr["body"]), (1, 0, remote_body))
+                git(repo, "fetch", "origin", "main")
+                plan = sp.plan_command(make_args(True, title="refactor(core): new", body_file=str(bf)), repo)
                 res = sp.apply_command(make_args(True, command="apply", title="refactor(core): new", body_file=str(bf), expected_pr_title=plan["expected_pr_title"], **lock_kwargs(plan)), repo)
                 self.assertEqual((res["pr_action"], res["pr_verification"]["status"], state["edits"]), ("updated", "passed", 1))
                 self.assertFalse(state["stale_after_push"])
+
+                self.assertEqual((res["base_is_ancestor"], res["mergeable"]), (False, "CONFLICTING"))
+                bf.write_text(clean_body.replace("Ran 12", "Ran 13"))
+                body_plan = sp.plan_command(make_args(True, body_file=str(bf)), repo)
+                self.assertEqual(body_plan["proposed_drift_signals"]["incremental_files"], [])
+                res = sp.apply_command(make_args(True, command="apply", body_file=str(bf), **lock_kwargs(body_plan)), repo)
+                self.assertEqual((res["push_action"], state["pushes"], state["edits"]), ("reused", 1, 2))
+                self.assertIn("kept.png", str(pr["body"]))
 
                 # 4) Concurrent remote body edit during push aborts before gh pr edit with recovery note.
                 (repo / "NewService.swift").write_text("final class NewBarService { let v = 2 }\n", encoding="utf-8")
@@ -332,7 +372,14 @@ class SubmitPRTests(unittest.TestCase):
                 state["mutate_on_push"] = "body"
                 with self.assertRaisesRegex(sp.SubmitPRError, "body changed concurrently"):
                     sp.apply_command(make_args(True, command="apply", body_file=str(bf), **lock_kwargs(plan2)), repo)
-                self.assertEqual(state["edits"], 1)
+                self.assertEqual(state["edits"], 2)
+                sibling = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other contributor")
+                git(repo, "push", "origin", f"{sibling}:refs/heads/feat/demo")
+                pr["headRefOid"] = sibling
+                git(repo, "commit", "--allow-empty", "-m", "local change")
+                with self.assertRaisesRegex(sp.SubmitPRError, "diverged"):
+                    sp.plan_command(make_args(True), repo)
+                self.assertEqual(git(bare, "rev-parse", "feat/demo"), sibling)
 
 
     def test_resolve_context_skips_unrelated_contributor_remotes_and_allows_mixed_case_scope(self) -> None:
@@ -413,7 +460,7 @@ class SubmitPRTests(unittest.TestCase):
             drift = sp.analyze_pr_drift(
                 repo, base_api, {"headRefOid": base_api, "baseRefOid": base_api, "commits": [], "files": []},
                 head_api, [{"hash": head_api, "subject": "chore: trim comment"}], ["api.py"],
-                "## 变更内容 / Changes\n\nKeep `ReviewAPI` and `ReviewAPIError`.\n", "chore: trim",
+                "## 变更内容 / Changes\n\nKeep `ReviewAPI` and `ReviewAPIError`.\n", "chore: trim", merge_base=base_api,
             )
             self.assertEqual(drift["stale_reference_candidates"], [])
 
