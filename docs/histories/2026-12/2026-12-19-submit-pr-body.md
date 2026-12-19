@@ -27,4 +27,8 @@
 
 ## 交付
 
-仅本地提交，不推送、发布或操作线上 PR。
+初次交付仅本地提交。后续按授权合入 main，发布 [v0.19.0](https://github.com/tisfeng/skills/releases/tag/v0.19.0)，包含验证缺口披露规则的修订。
+
+- 发布提交 `d5cd0a48b444a4723d1db8e39a57c18d1cbc95fe`，远程 annotated tag 解引用一致。
+- 本地 16 项测试、[技能 CI](https://github.com/tisfeng/skills/actions/runs/50505742868)、[文档 CI](https://github.com/tisfeng/skills/actions/runs/50505742910) 和 [Release](https://github.com/tisfeng/skills/actions/runs/50505816587) 通过。正式版标题与标签一致，正文与[更新日志](../../../release/changelog/0.19.0.md)一致。
+- 固定标签隔离安装 6 个技能，核对入口、submit-pr 脚本、模板与工作流，安装锁指向发布提交。
