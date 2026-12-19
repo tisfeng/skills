@@ -325,7 +325,10 @@ class SubmitPRTests(unittest.TestCase):
                 git(repo, "add", "-A")
                 git(repo, "commit", "-m", "advance base")
                 advanced = git(repo, "rev-parse", "HEAD")
-                git(repo, "push", str(bare), "main")
+                git(repo, "push", "origin", "main")
+                # Model a stale tracking ref explicitly, independent of Git's push-side updates.
+                git(repo, "update-ref", "refs/remotes/origin/main", base_sha, advanced)
+                self.assertEqual(git(bare, "rev-parse", "main"), advanced)
                 git(repo, "checkout", "feat/demo")
                 stale = sp.inspect_command(make_args(command="inspect"), repo)
                 self.assertTrue(stale["drift_signals"]["base_moved_remotely"])
