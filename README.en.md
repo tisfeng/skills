@@ -5,9 +5,7 @@
   <strong>English</strong>
 </p>
 
-A general-purpose collection of Agent Skills for software projects. It covers code and documentation maintenance, code review, Git commits, PR delivery, and worktree integration. Skills are installed with the [`skills`](https://github.com/vercel-labs/skills) CLI.
-
-This repository is part of the agent development workflow for [Easydict](https://github.com/tisfeng/Easydict). Easydict uses the Skills published here for day-to-day development, code review, and Git delivery.
+Skills is part of the [Easydict](https://github.com/tisfeng/Easydict) project. This collection of reusable Agent Skills covers code and documentation maintenance, code review, Git commits, PR delivery, and worktree integration.
 
 ## Skill Catalog
 
@@ -20,15 +18,12 @@ This repository is part of the agent development workflow for [Easydict](https:/
 | [`submit-pr`](skills/submit-pr/SKILL.md) | Submit or update a GitHub PR, check related issues and open review threads after pushing updates, and follow up when authorized | [`git-commit`](skills/git-commit/SKILL.md) |
 | [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | Commit worktree changes, rebase onto the target branch, and merge locally | [`git-commit`](skills/git-commit/SKILL.md) |
 
-> [!NOTE]
-> The former `code-simplifier` skill is now part of `code-maintenance`. When upgrading, replace the old name in installation commands and project rules with `code-maintenance`.
-
 - **Precedence and authorization**: A project's own `AGENTS.md`, build and validation configuration, and explicit user instructions take precedence over this repository's defaults; remote operations such as pushing, merging, publishing, or commenting run only with explicit user authorization.
 - **Companion dependencies**: Missing companion Skills are reported for the affected step without rewriting host rules.
 
 ## Installation
 
-Installing Skills requires Git. These commands can be repeated and always fetch the latest content from the repository's default branch.
+The [`skills`](https://github.com/vercel-labs/skills) CLI requires Git to install Skills. These commands can be repeated and always fetch the latest content from the repository's default branch.
 
 ### Project installation (default)
 

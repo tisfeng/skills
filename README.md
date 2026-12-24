@@ -5,9 +5,7 @@
   <a href="./README.en.md">English</a>
 </p>
 
-面向通用软件项目的 Agent Skills 集合，覆盖代码与文档维护、代码审查、Git 提交、PR 交付和 worktree 集成。Skills 通过 [`skills`](https://github.com/vercel-labs/skills) CLI 安装。
-
-本仓库是 [Easydict](https://github.com/tisfeng/Easydict) Agent 开发流程的一部分；Easydict 使用这里发布的 Skills 组织日常开发、代码审查与 Git 交付。
+Skills 是 [Easydict](https://github.com/tisfeng/Easydict) 项目的一部分。这组通用 Agent Skills 涵盖代码与文档维护、代码审查、Git 提交、PR 交付和 worktree 集成。
 
 ## 技能目录
 
@@ -20,15 +18,12 @@
 | [`submit-pr`](skills/submit-pr/SKILL.md) | 提交或更新 GitHub PR，核查关联 Issue 和更新推送后的开放审查线程，按授权跟进 | [`git-commit`](skills/git-commit/SKILL.md) |
 | [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | 提交 worktree 变更、rebase 到目标分支并安全完成本地合并 | [`git-commit`](skills/git-commit/SKILL.md) |
 
-> [!NOTE]
-> 原独立技能 `code-simplifier` 已并入 `code-maintenance`。升级时请将安装命令和项目规则中的旧名称改为 `code-maintenance`。
-
 - **规则优先级与授权**：项目的 `AGENTS.md`、构建与验证配置以及用户明确指令优先于本仓库默认规则；push、merge、发布、评论等远程操作仅在用户明确授权后执行。
 - **配套依赖**：配套 Skill 缺失时会如实报告受影响步骤，不改写宿主规则。
 
 ## 安装
 
-安装需要 Git。以下命令可重复执行，每次都会获取仓库默认分支的最新内容。
+使用 [`skills`](https://github.com/vercel-labs/skills) CLI 安装前，请确保已安装 Git。以下命令可重复执行，每次都会获取仓库默认分支的最新内容。
 
 ### 项目安装（默认）
 
