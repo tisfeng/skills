@@ -5,53 +5,42 @@
   <a href="./README.en.md">English</a>
 </p>
 
-Skills 是 [Easydict](https://github.com/tisfeng/Easydict) 项目的一部分。这组通用 Agent Skills 涵盖代码与文档维护、代码审查、Git 提交、PR 交付和 worktree 集成。
+Skills 是 [Easydict](https://github.com/tisfeng/Easydict) 项目的一部分。这组 Agent Skills 也可用于其他项目，帮助你维护代码和文档、审查改动、提交和合并代码。
 
 ## 技能目录
 
 | Skill | 用途 | 配套 Skill |
 | --- | --- | --- |
-| [`code-maintenance`](skills/code-maintenance/SKILL.md) | 简化代码、优化命名、核查性能热点、清理废弃资产，整理各类文档并核对过期内容 | 无 |
-| [`git-commit`](skills/git-commit/SKILL.md) | 起草、创建（支持大改动多提交拆分）或汇报经过校验的 Angular-style 本地提交 | 无 |
-| [`review`](skills/review/SKILL.md) | 只读审查本地变更、提交、范围或模块，识别有证据的缺陷与回归 | 无 |
-| [`review-pr`](skills/review-pr/SKILL.md) | 审查 GitHub PR 的准确 diff、关联 Issue、CI 与 review threads（显式调用时默认本地准备并回复/关闭已解决线程） | [`review`](skills/review/SKILL.md)、[`git-commit`](skills/git-commit/SKILL.md) |
-| [`submit-pr`](skills/submit-pr/SKILL.md) | 提交或更新 GitHub PR，核查关联 Issue 和更新推送后的开放审查线程，按授权跟进 | [`git-commit`](skills/git-commit/SKILL.md) |
-| [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | 提交 worktree 变更、rebase 到目标分支并安全完成本地合并 | [`git-commit`](skills/git-commit/SKILL.md) |
+| [`code-maintenance`](skills/code-maintenance/SKILL.md) | 检查重复代码、含糊的命名和过期文档。默认只提建议，明确要求后才修改。 | 无 |
+| [`git-commit`](skills/git-commit/SKILL.md) | 起草提交信息并在本地提交改动，支持将较大的改动拆分为多个提交。 | 无 |
+| [`review`](skills/review/SKILL.md) | 只读审查本地改动、提交或指定模块，查找缺陷和回归。 | 无 |
+| [`review-pr`](skills/review-pr/SKILL.md) | 审查 GitHub PR，核对关联的 Issue、CI 结果和未解决的讨论。 | [`review`](skills/review/SKILL.md)、[`git-commit`](skills/git-commit/SKILL.md) |
+| [`submit-pr`](skills/submit-pr/SKILL.md) | 按需推送分支，创建或更新 GitHub PR。 | [`git-commit`](skills/git-commit/SKILL.md) |
+| [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | 提交工作树中的改动，将当前分支变基到目标分支后在本地合并。 | [`git-commit`](skills/git-commit/SKILL.md) |
 
-- **规则优先级与授权**：项目的 `AGENTS.md`、构建与验证配置以及用户明确指令优先于本仓库默认规则；push、merge、发布、评论等远程操作仅在用户明确授权后执行。
-- **配套依赖**：配套 Skill 缺失时会如实报告受影响步骤，不改写宿主规则。
+明确要求 `review-pr` 审查 PR 时，它可能会切换分支。对于确认已修复或不再适用的问题，它默认会回复并将相关讨论标记为已解决。如果只想查看报告，请注明“只读审查”。
 
 ## 安装
 
-使用 [`skills`](https://github.com/vercel-labs/skills) CLI 安装前，请确保已安装 Git。以下命令可重复执行，每次都会获取仓库默认分支的最新内容。
+以下示例使用 [`skills`](https://github.com/vercel-labs/skills) CLI 为 Codex 安装技能。请先确认本机可以运行 Git 和 `npx`。
 
 ### 项目安装（默认）
 
-在当前项目安装全部公开 Skills：
+在项目根目录运行以下命令，将全部技能安装到 `.agents/skills/`。
 
 ```bash
 npx skills add tisfeng/skills --skill '*' --agent codex --yes
 ```
 
-`--skill '*'` 只匹配 `skills/` 下的公开技能。Skills 写入 `.agents/skills/` 并记录在 `skills-lock.json` 中。
-
 ### 全局安装
 
-在全局目录安装全部公开 Skills：
+如需在多个项目中使用，可将技能安装到 `~/.agents/skills/`。
 
 ```bash
 npx skills add tisfeng/skills --skill '*' --agent codex --yes --global
 ```
 
-Skills 写入 `~/.agents/skills/`，lock 位于 `~/.agents/.skill-lock.json`。
-
-可按需替换 `--agent` 指定其他 Agent，或将 `--skill '*'` 替换为具体技能名单独安装。
-
-## 补充说明
-
-- **日常维护**：`code-maintenance` 默认只读，检查近 7 天最多 50 个提交。指定「每日巡检」时可提供上次成功巡检的提交，缺少有效起点时检查近 24 小时。也可指定文件、模块或全仓，明确要求修改时才执行。
-- 分支命名统一遵循 [`git-commit` 命名规范](skills/git-commit/references/branch-naming.md)，依赖同级完整安装的 `git-commit`；`submit-pr` 创建提交时另复用其提交流程，并支持通过 `--head-branch` 沿用项目自定义分支名。
-- Skill 附带的 Python helper 解释器可独立于目标项目的产品运行时选择。
+例如，只安装 `review` 时，将命令中的 `--skill '*'` 换成 `--skill review`。如果表中列出了配套技能，请一并安装。
 
 ## 许可证
 

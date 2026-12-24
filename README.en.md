@@ -5,53 +5,42 @@
   <strong>English</strong>
 </p>
 
-Skills is part of the [Easydict](https://github.com/tisfeng/Easydict) project. This collection of reusable Agent Skills covers code and documentation maintenance, code review, Git commits, PR delivery, and worktree integration.
+Skills is part of the [Easydict](https://github.com/tisfeng/Easydict) project. You can also use these Agent Skills in other projects to maintain code and documentation, review changes, and manage Git workflows.
 
 ## Skill Catalog
 
 | Skill | Purpose | Companion Skill |
 | --- | --- | --- |
-| [`code-maintenance`](skills/code-maintenance/SKILL.md) | Simplify code, improve naming, investigate performance hotspots, retire unused assets, and tidy up docs across formats while checking for outdated guidance | None |
-| [`git-commit`](skills/git-commit/SKILL.md) | Draft, create (with multi-commit splitting for large changes), or report validated Angular-style local commits | None |
-| [`review`](skills/review/SKILL.md) | Read-only review of local changes, commits, ranges, or modules for evidence-backed defects | None |
-| [`review-pr`](skills/review-pr/SKILL.md) | Review exact GitHub PR diffs, linked issues, CI, and review threads (explicit runs prepare locally and reply/resolve fixed threads by default) | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) |
-| [`submit-pr`](skills/submit-pr/SKILL.md) | Submit or update a GitHub PR, check related issues and open review threads after pushing updates, and follow up when authorized | [`git-commit`](skills/git-commit/SKILL.md) |
-| [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | Commit worktree changes, rebase onto the target branch, and merge locally | [`git-commit`](skills/git-commit/SKILL.md) |
+| [`code-maintenance`](skills/code-maintenance/SKILL.md) | Find redundant code, unclear names, and outdated docs. Suggest changes by default and edit only on request. | None |
+| [`git-commit`](skills/git-commit/SKILL.md) | Draft commit messages, create local commits, and split large changes into smaller commits. | None |
+| [`review`](skills/review/SKILL.md) | Review local changes, commits, or modules for bugs and regressions without modifying files. | None |
+| [`review-pr`](skills/review-pr/SKILL.md) | Review GitHub pull requests, related issues, CI results, and open discussions. | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) |
+| [`submit-pr`](skills/submit-pr/SKILL.md) | Push the branch as needed and create or update a GitHub pull request. | [`git-commit`](skills/git-commit/SKILL.md) |
+| [`worktree-rebase-merge`](skills/worktree-rebase-merge/SKILL.md) | Commit worktree changes, rebase onto the target branch, and merge locally. | [`git-commit`](skills/git-commit/SKILL.md) |
 
-- **Precedence and authorization**: A project's own `AGENTS.md`, build and validation configuration, and explicit user instructions take precedence over this repository's defaults; remote operations such as pushing, merging, publishing, or commenting run only with explicit user authorization.
-- **Companion dependencies**: Missing companion Skills are reported for the affected step without rewriting host rules.
+When you explicitly ask `review-pr` to review a pull request, it may switch branches. By default, it replies to a thread and marks it as resolved once it confirms the issue has been fixed or no longer applies. For a report only, ask for a **read-only review**.
 
 ## Installation
 
-The [`skills`](https://github.com/vercel-labs/skills) CLI requires Git to install Skills. These commands can be repeated and always fetch the latest content from the repository's default branch.
+The examples below use the [`skills`](https://github.com/vercel-labs/skills) CLI with Codex. Make sure Git and `npx` are available.
 
 ### Project installation (default)
 
-Install every published Skill in the current project:
+Run this command from the project root to install all skills in `.agents/skills/`.
 
 ```bash
 npx skills add tisfeng/skills --skill '*' --agent codex --yes
 ```
 
-`--skill '*'` matches only the published Skills under `skills/`. Skills are written to `.agents/skills/` and recorded in `skills-lock.json`.
-
 ### Global installation
 
-Install every published Skill globally:
+To use the skills across projects, install them in `~/.agents/skills/`.
 
 ```bash
 npx skills add tisfeng/skills --skill '*' --agent codex --yes --global
 ```
 
-Skills are written to `~/.agents/skills/`, and the lock file is stored at `~/.agents/.skill-lock.json`.
-
-Replace `--agent` for another supported agent, or replace `--skill '*'` with a specific skill name to install individually.
-
-## Additional Notes
-
-- **Routine maintenance**: `code-maintenance` defaults to a read-only check of up to 50 commits from the past 7 days. For daily checks, supply the last successfully inspected commit or let the skill fall back to the past 24 hours. You can also target files, modules, or the whole repository. Edits require an explicit request.
-- Branch names follow the [shared naming policy](skills/git-commit/references/branch-naming.md) and require a complete `git-commit` installation beside the consuming Skill; `submit-pr` also reuses its commit workflow when needed and supports `--head-branch` to keep a project's branch name.
-- The Python interpreter used by bundled helper scripts can be selected independently of the target project's runtime.
+To install only `review`, replace `--skill '*'` with `--skill review`. Include any companion skills listed in the table.
 
 ## License
 
