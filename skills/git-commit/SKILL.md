@@ -57,12 +57,10 @@ description: 起草、创建（含大改动多提交拆分）或汇报 Angular-s
    - `git show --name-only --no-renames --format= HEAD`
    - `git show --shortstat --format= HEAD`
    - `git status --short`
-
-   提交后还需核对 Git hook 的影响。
-
-   - 若 git hook 改写提交信息导致与预览不一致，如实报告并停止，不自动 amend。
+4. 核对 Git hook 的影响：
+   - 若 Git hook 改写提交信息导致与预览不一致，如实报告并停止，不自动 amend。
    - 若 `git status --short` 或提交文件清单出现 hook 引入的范围外改动，明确报告额外路径，不自动 amend。
-4. 读取[统计与提交回执](references/reporting.md)按真实 Git 结果交付。
+5. 读取[统计与提交回执](references/reporting.md)按真实 Git 结果交付。
 
 ### 多提交拆分模式（仅大改动且多独立职责）
 

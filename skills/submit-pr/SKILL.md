@@ -35,34 +35,25 @@ PR 正文只使用自带[固定模板](assets/pull_request_template.md)，禁止
 1. 读取[工作流契约](references/workflow.md)，确定英文标题、正文语言、关联证据、Issue 策略、拓扑与附件规则。
 2. 记录 `HEAD`、分支与工作树状态；若为 detached checkout，按统一分支命名确定字面名并在后续 `inspect`/`plan`/`apply` 传入 `--head-branch`（或 `--pr` 锁定已有 PR，不在脚本外手动切分支）。
 3. 若存在待提交 staged 内容、需在提交前确认分支安全，先运行 `preflight`；工作树已干净时可直接跳过。
-
-   **当前分支与 base/default 同名，或 `--head-branch` 与保护分支同名时一律停止**（前者须先切新建任务分支后重跑，保留已有提交）。
+   - **当前分支与 base/default 同名，或 `--head-branch` 与保护分支同名时一律停止**（前者须先切新建任务分支后重跑，保留已有提交）。
 4. 工作树安全检查：
    - `plan` 模式跳过干净检查，直接进入只读检查与预览（缺少提交或 cached base 时只报告缺口）。
    - 默认/`draft`/`update` 模式若有 unstaged 或 untracked 内容时停止（不运行 `git add`）；仅 staged 非空时按宿主规则先用 `git-commit` 提交；工作树干净时直接继续。
 5. 新建与更新均须按[关联证据](references/workflow.md#标题正文与关联证据)逐项核查 Issue。
-
    运行只读 `inspect`（通过 `gh pr view` 读取远程当前 `title`、`body`、`updatedAt`、`commits` 与 `files`）确认分支是否已关联开放 PR：
-   - **无开放 PR（新建流程）**：`update` 显式模式在此停止。
-
-     否则核查关联 Issue/PR，按[验证附件交付](references/workflow.md#验证附件交付)准备脱敏媒体材料，运行 `plan` 展示语言来源与完整预览（用户要求确认或暂缓时停止），草稿在预览和执行时均加 `--draft`。
-
+   - **无开放 PR（新建流程）**：`update` 显式模式在此停止。\
+     否则核查关联 Issue/PR，按[验证附件交付](references/workflow.md#验证附件交付)准备脱敏媒体材料，运行 `plan` 展示语言来源与完整预览（用户要求确认或暂缓时停止），草稿在预览和执行时均加 `--draft`。\
      按相同参数加 `--expected-plan-sha256 <plan_sha256>` 运行 `apply`，指纹变化时停止并重新预览。
-   - **已有开放 PR（`update` 流程）**：按[已有 PR 更新与漂移检查](references/workflow.md#已有-pr-更新与漂移检查)执行推送前描述漂移检查与远程媒体保护。
-
-     有正文改动时基于 `inspect` 远程原文做最小编辑并通过 `--body-file <path|->` 传入，运行 `plan --update-existing` 预览 `body_diff`（无实质漂移时仅推代码；用户要求确认或暂缓时停止）。
-
-     再带并发锁参数运行 `apply --update-existing` 并复核写后远程状态。
-   - 仅已有开放 PR 可在 base 领先或合并冲突时快进推送或只改描述。
-
-     按目标仓库实时分支引用判断 base 漂移（PR 的 `baseRefOid` 仅作元数据），按唯一 merge-base 核对完整差异，按旧远程 head 核对增量，报告 base 是否已包含在本地 HEAD 及 GitHub 合并状态。
-
+   - **已有开放 PR（`update` 流程）**：按[已有 PR 更新与漂移检查](references/workflow.md#已有-pr-更新与漂移检查)执行推送前描述漂移检查与远程媒体保护。\
+     有正文改动时基于 `inspect` 远程原文做最小编辑并通过 `--body-file <path|->` 传入，运行 `plan --update-existing` 预览 `body_diff`（无实质漂移时仅推代码；用户要求确认或暂缓时停止）。\
+     再带并发锁参数运行 `apply --update-existing` 并复核写后远程状态。\
+     仅已有开放 PR 可在 base 领先或合并冲突时快进推送或只改描述。\
+     按目标仓库实时分支引用判断 base 漂移（PR 的 `baseRefOid` 仅作元数据），按唯一 merge-base 核对完整差异，按旧远程 head 核对增量，报告 base 是否已包含在本地 HEAD 及 GitHub 合并状态。\
      仅 base 漂移或推送后编辑失败时按[恢复规则](references/workflow.md#已有-pr-更新与漂移检查)自动复查并安全重试一次。
 6. 若有建后补传媒体，按[验证附件交付](references/workflow.md#验证附件交付)在网页上传并更新正文。
 7. 已有 PR 本轮推送新提交后，交付前必须按[推送后审查线程](references/workflow.md#推送后审查线程)检查并报告最新开放线程。仅推代码、恢复重试变为无推送或推送成功后后续步骤失败也不能漏查。
 8. 按[关联 Issue 跟进](references/workflow.md#关联-issue-跟进)核对正文，按授权回帖并逐项报告结果。
-
-   报告 PR 链接、base/head 仓库与分支、head SHA、Draft、分支/push/PR 动作、漂移检查与更新摘要、附件结果及本轮新建提交的 `git-commit` 回执。
+   - 报告 PR 链接、base/head 仓库与分支、head SHA、Draft、分支/push/PR 动作、漂移检查与更新摘要、附件结果及本轮新建提交的 `git-commit` 回执。
 
 面向用户的回复和报告中，每个 Issue 或 PR 编号都用 Markdown 直链指向对应原帖，跨仓库时在链接文字中标明 `OWNER/REPO#编号`。
 

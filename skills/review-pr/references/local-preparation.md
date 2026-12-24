@@ -15,8 +15,7 @@
   - 其他作者 PR 或冲突被占时，按[统一分支命名](../../git-commit/references/branch-naming.md)生成审查分支（既有 review 分支仅在干净、位于准确 head 且 tracking 匹配时复用）。
 - **多阶段与 worktree**：
   - 默认本地模式后续运行须传首次回执 `checkout.branch` 给 `--reuse-branch`，并在回执 `checkout.path` 继续（`--merge-latest` 下仍要求原分支准确位于远程 head，领先即停止）。
-  - 显式 `--worktree` 路径位于 `../.review-pr-worktrees/<repo>/pr-<number>[-merge]-<head-short-sha>`。
-
+  - 显式 `--worktree` 路径位于 `../.review-pr-worktrees/<repo>/pr-<number>[-merge]-<head-short-sha>`。\
     多阶段复用直接传相同 `--worktree`（及按需 `--merge-latest`）参数即可，不可与 `--reuse-branch` 同用；审查后保留分支和 worktree 供调试。
 
 ## 准备脚本
