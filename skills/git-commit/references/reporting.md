@@ -14,7 +14,7 @@ git diff --shortstat <initial-head> <final-head>
 
 提交后核对 `git rev-parse HEAD`、`git show -s --format=%B <hash>`、`git branch --show-current`、`git status --short` 及 `--shortstat` 统计。
 
-面向用户的汇报保持简洁、以真实 Git 结果为准，覆盖核心事实即可（不强制套固定字段表格或每次原样复贴整段提交正文）：
+面向用户的汇报保持简洁、以真实 Git 结果为准，覆盖核心事实即可（无需套用固定表格，也不必每次附完整提交正文）：
 
 - 动作（已创建提交 / 复用已有提交 / 分批创建 `<n>` 个提交）、分支、commit hash（或范围 `<initial>..<last>`）、`--shortstat` 变动统计、工作树状态与未 push 状态。
 - 简短标题或摘要；**仅在用户要求查看原文、起草预览或 Git hook 改写了提交信息时**展开完整 `git show -s --format=%B HEAD` 原文。

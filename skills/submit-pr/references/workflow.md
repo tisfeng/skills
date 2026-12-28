@@ -19,7 +19,7 @@
 
 ## 标题、正文与关联证据
 
-英文标题用 Angular `type(scope): subject`。新建默认按[固定模板](../assets/pull_request_template.md)依次组织正文（若目标仓库有明确 PR 模板或必填章节要求，可基于目标模板编写后通过 `--body-file <path|->` 传入，与 `--context`/`--changes`/`--verification` 等模板参数互斥，仍享受分支安全、`plan_sha256`、`--issue-policy` 与写后核验）。以维护者一分钟能判断影响、风险和验证缺口为目标，以下篇幅与条数均为软参考，按改动复杂度灵活把握：
+英文标题用 Angular `type(scope): subject`。新建默认按[固定模板](../assets/pull_request_template.md)依次组织正文（若目标仓库有明确 PR 模板或必填章节要求，可基于目标模板编写后通过 `--body-file <path|->` 传入，与 `--context`/`--changes`/`--verification` 等模板参数互斥，仍保留分支安全、`plan_sha256`、`--issue-policy` 与写后核验）。以维护者一分钟能判断影响、风险和验证缺口为目标，以下篇幅与条数均为软参考，按改动复杂度灵活把握：
 
 1. **为什么修改 / Why**（`--context`）：简洁交代问题、影响和目标（通常 1–3 句）。
 2. **主要变更 / Key Changes**（`--changes`）：按重要性列出行为变化、兼容风险和关键架构决策（每条加粗关键词，合并同类项，去掉琐碎实现、文件清单、长路径和提交历史，必要时用短描述链接）。
