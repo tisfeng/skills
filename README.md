@@ -11,7 +11,7 @@ Skills 是 [Easydict](https://github.com/tisfeng/Easydict) 项目的一部分。
 
 | Skill | 用途 | 配套 Skill |
 | --- | --- | --- |
-| [`code-maintenance`](skills/code-maintenance/SKILL.md) | 检查重复代码、含糊的命名和过期文档。默认只提建议，明确要求后才修改。 | 无 |
+| [`code-maintenance`](skills/code-maintenance/SKILL.md) | 巡检或维护代码与文档，识别过度设计、重复实现、含糊命名、废弃资产和过期文档。默认只提建议，明确要求后才修改。 | 无 |
 | [`git-commit`](skills/git-commit/SKILL.md) | 起草提交信息并在本地提交改动，支持将较大的改动拆分为多个提交。 | 无 |
 | [`review`](skills/review/SKILL.md) | 只读审查本地改动、提交或指定模块，查找缺陷和回归。 | 无 |
 | [`review-pr`](skills/review-pr/SKILL.md) | 审查 GitHub PR，核对关联的 Issue、CI 结果和未解决的讨论。 | [`review`](skills/review/SKILL.md)、[`git-commit`](skills/git-commit/SKILL.md) |

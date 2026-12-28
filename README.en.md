@@ -11,7 +11,7 @@ Skills is part of the [Easydict](https://github.com/tisfeng/Easydict) project. Y
 
 | Skill | Purpose | Companion Skill |
 | --- | --- | --- |
-| [`code-maintenance`](skills/code-maintenance/SKILL.md) | Find redundant code, unclear names, and outdated docs. Suggest changes by default and edit only on request. | None |
+| [`code-maintenance`](skills/code-maintenance/SKILL.md) | Inspect or maintain code and docs for over-engineering, redundant code, unclear names, unused assets, and outdated docs. Suggest changes by default and edit only on request. | None |
 | [`git-commit`](skills/git-commit/SKILL.md) | Draft commit messages, create local commits, and split large changes into smaller commits. | None |
 | [`review`](skills/review/SKILL.md) | Review local changes, commits, or modules for bugs and regressions without modifying files. | None |
 | [`review-pr`](skills/review-pr/SKILL.md) | Review GitHub pull requests, related issues, CI results, and open discussions. | [`review`](skills/review/SKILL.md), [`git-commit`](skills/git-commit/SKILL.md) |
