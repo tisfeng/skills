@@ -3,7 +3,7 @@
 ## PR 身份与初始快照
 
 1. 接受 `https://github.com/<owner>/<repo>/pull/<number>`、`<owner>/<repo>#<number>` 或当前仓库 checkout 内的编号；缺参或歧义时先澄清，并确认 Git、已认证 `gh` 与兼容 Python 可用。
-2. 运行单次收集（推荐加 `--out <task-temp>/snapshot.json` 供 `prepare_pr.py --pr-json` 与 `refresh --snapshot` 复用）：
+2. 运行单次收集（推荐加 `--out <task-temp>/snapshot.json` 供 `prepare_pr.py --pr-json` 与 `refresh --snapshot` 复用；`<task-temp>` 与线程 `PLAN.json` 须建在仓库外临时目录如 `mktemp -d`，避免污染工作树，审查结束后清理）：
 
 ```bash
 python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" collect \
@@ -12,6 +12,7 @@ python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" collect \
 ```
 
 3. 核对 `mode: collect` 与 PR 身份一致。
+   - 核对 `state` 与 `isDraft`：非 `OPEN`（`CLOSED`/`MERGED`）的 PR 按只读复盘输出，不执行 `apply-threads` 或合并/关闭建议；`Draft` PR 标注草稿状态，不得给出“当前可合并”。
    - checks 必须绑定冻结 `headRefOid`（空 checks 集合不视为绿色 CI）。
    - 检查 `summary.context.coverage` 与 `summary.truncated`（远程 `files`/`commits` 被截断时优先以本地 Git 为准，只读模式下明示未完整覆盖且禁止据此给出完整通过结论）。
    - 检查 `summary.issue_closure`。分别核实文本候选与 GitHub 返回的关联，结合宿主规则、目标分支和合并方式判断实际影响。命中不自动阻止合并，也不授权改写、关单或解除关联。
@@ -40,7 +41,7 @@ python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" collect \
   - `--issue-comments OWNER/REPO#NUMBER`（未读取时保留 `not_requested`，不得声称已读讨论）
 - `bodies_collected` 仅代表文本已采集，保留 `partial`、`permission_denied`、`unavailable`、`not_issue` 等覆盖缺口。
 - **阅读 PR diff 前**，基于冻结 `base` 源码与背景材料核查 PR/Issue 关键主张（根因、触发条件、受影响路径、是否在冻结 `base` 已修；复杂 PR 可用短表，**主张核查不重复计入代码问题数**），并给出价值判断：**值得解决** / **仅部分值得解决**（说明应收敛范围）/ **不值得解决／建议关闭** / **待维护者决定**。
-  - 若已有确凿证据证实问题不成立、基线已修或明确非目标，且核对变更文件清单未发现夹带其他有效修复，按[完成与停止条件](../SKILL.md#完成与停止条件)直接进入线程/CI 核查、最终刷新并输出关闭建议，跳过逐行实现深审与参考方案构思。
+  - 若已有确凿证据证实问题不成立、基线已修或明确非目标，且核对变更文件清单未发现夹带其他有效修复，跳过逐行实现深审与参考方案构思，仅只读核查开放线程与 CI（不执行回复/关闭线程）、运行最终刷新并输出关闭建议。
 - **防锚定参考方案与方案判断**：问题值得解决且改动非琐碎时，在阅读完整 PR diff **之前**先基于核实目标、验收条件、冻结 `base` 源码与既有架构独立构思一条**最小参考方案**（改动入口、核心思路、边界与验证点）。纯文案、单行 typo 或明显局部修复可跳过。\
   展开完整 diff 后与参考方案对照并给出明确判断：
   - **方案好**：实现方向合理、无根本架构缺陷，质量不逊于参考方案（可直接采纳）或仅需局部补齐（在此基础上修改优化）。
