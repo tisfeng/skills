@@ -31,7 +31,8 @@
 8. **旧评论与线程处理记录**（可选，无则省略）：简述无需改码的每条评论（已修复/不再适用/不成立）、permalink、回复链接与实际线程状态。
 9. **审查范围与元数据**（不可省略）：
    - 完整 remote head、frozen base 与 merge-base SHA（latest-base 集成快照单列并说明冲突解决、ancestry 与是否 push）；
-   - 本地分支/upstream 或 worktree 状态（含 `git_objects` 本地领先提交与测试归属限制）；
+   - 报告 PR head 落后实时目标分支的提交数 `behind_base`、GitHub 冲突状态（`mergeable` / `merge_state`，未知须注明），以及与实时 SHA 不同的 PR 元数据；
+   - 保留的 `checkout.path`、分支、upstream 与复验结果（含 `git_objects` 本地领先提交与测试归属限制），只读时注明未准备原因；
    - 最终刷新状态（head、PR `updatedAt`、需求与线程覆盖）、线程计数（初始开放 / 回复 / resolve / 最终开放）与实际本地/远程操作。
 10. **本地提交回执**：仅实际创建提交时在末尾附加（遵循 `git-commit` 回执契约）。
 

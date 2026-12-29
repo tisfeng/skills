@@ -12,15 +12,26 @@ python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" collect \
 ```
 
 3. 核对 `mode: collect` 与 PR 身份一致。
+   - 顶层 `baseRefOid` 是目标分支实时 SHA（`baseRef.target.oid`，核对 `refs/heads/` 与分支名），用于准备和刷新。
+     `prBaseRefOid` 与 `pr.baseRefOid` 保留 PR 元数据，可能滞后。两值不同本身不触发重试。无法确认实时引用时停止完整审查并说明缺口。
    - 核对 `state` 与 `isDraft`：非 `OPEN`（`CLOSED`/`MERGED`）的 PR 按只读复盘输出，不执行 `apply-threads` 或合并/关闭建议；`Draft` PR 标注草稿状态，不得给出“当前可合并”。
    - checks 必须绑定冻结 `headRefOid`（空 checks 集合不视为绿色 CI）。
    - 检查 `summary.context.coverage` 与 `summary.truncated`（远程 `files`/`commits` 被截断时优先以本地 Git 为准，只读模式下明示未完整覆盖且禁止据此给出完整通过结论）。
    - 检查 `summary.issue_closure`。分别核实文本候选与 GitHub 返回的关联，结合宿主规则、目标分支和合并方式判断实际影响。命中不自动阻止合并，也不授权改写、关单或解除关联。
 4. **手动回退**：仅在 `pr_review_api.py` 不可用时使用。
-   1. `gh pr view` 冻结 `number`/`url`/`headRefOid`/`baseRefName`/`baseRefOid`。
+   1. `gh pr view` 核对 `number`/`url`/`headRefOid`/`baseRefName`，另用 `git ls-remote --refs <base-repo-url> refs/heads/<baseRefName>` 冻结唯一精确匹配的目标分支 SHA。
    2. GraphQL 全分页读取 `reviewThreads` 及回复与 `gh pr checks --json bucket,link,name,state,workflow`。
    3. 核查完整标题、正文、全部提交的完整消息及分页的 `closingIssuesReferences`，报告来源和缺口。
-   4. 结束时再次 `gh pr view` 核对上述 5 个身份字段未漂移。
+   4. 结束时重复上述身份与实时分支查询。
+
+## 版本漂移
+
+- 分页期间 head 改变、准备失败且 `snapshot_drift: true` 或刷新 `changed_fields` 含 `head` / `base` 时，
+  自动沿用原仓库、PR 和 issue 范围重新 `collect` 到新文件。每次重新检查身份、状态与授权，再用新快照重新准备。
+  全程共享两次重试额度（首次之外），耗尽则保留现场并报告每轮 SHA。禁止删掉 expected 参数、直接采信 fetch 结果或重放写操作。
+- head 更新后重新审查完整 diff、发现、测试与线程。base 更新或改目标时重新核对主张、唯一 merge-base、受影响差异与 CI 归因。
+  沿用原只读或 worktree 限制。普通关联分支只可快进，按 head 命名的分支在 head 变化后重新选取并保留旧分支。
+  身份不明、分叉、本地修改或集成冲突时停止，不按漂移处理。
 
 ## 自动关单证据
 
@@ -91,8 +102,7 @@ python3 "<review-pr-skill-dir>/scripts/pr_review_api.py" refresh \
 - 手工传参时必须同时提供 `--expected-head`、`--expected-base-sha` 与全部四项 `--expected-*-fp`（漏传字段时 `full_check: false` 且不会返回 `unchanged: true`）。
 - `unchanged: true` 时可复用冻结证据。
 - 发现变化时按变更项局部更新：
-  - head 变化需重新准备并重审 diff/finding/对照。
-  - base 变化重冻范围并复核红 CI 归因。
+  - head 或 base 变化按[版本漂移](#版本漂移)处理。
   - PR/context 变化重核目标、主张与方案。
   - threads 变化更新评论条目。
   - checks 变化更新 CI 状态。
