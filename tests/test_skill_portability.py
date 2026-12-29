@@ -75,7 +75,7 @@ class SkillPortabilityTests(unittest.TestCase):
             self.assertIn("Missing git-commit naming dependency", miss.stderr)
 
             # Representative copied helpers execute cleanly via CLI.
-            val = run_py(str(skills_dir / "git-commit/scripts/validate-commit-message.py"), "--file", "-", "--mode", "english", stdin="feat(cli): ok\n\ncontext: C.\n\nchange: X.\n\nimpact: I.\n")
+            val = run_py(str(skills_dir / "git-commit/scripts/validate-commit-message.py"), "--file", "-", "--mode", "english", stdin="feat(cli): ok\n\nContext: C.\n\nChanges: X.\n\nImpact: I.\n")
             self.assertEqual(val.returncode, 0, val.stderr)
             facts_res = run_py(str(skills_dir / "worktree-rebase-merge/scripts/collect-integration-facts.py"), "--source", str(proj), "--target", "main")
             self.assertEqual(facts_res.returncode, 0, facts_res.stderr)
